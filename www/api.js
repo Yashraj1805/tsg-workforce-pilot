@@ -131,6 +131,7 @@ const Api = {
   sendBackWorker: (id, reason) => apiFetch(`/api/workers/${id}/send-back`, { method: 'POST', body: { reason } }),
   rejectWorker: (id, reason) => apiFetch(`/api/workers/${id}/reject`, { method: 'POST', body: { reason } }),
   punchSelfie: (id) => apiFetch(`/api/punches/${id}/selfie`),
+  confirmReferencePhoto: (workerId, punchId) => apiFetch(`/api/workers/${workerId}/reference-photo`, { method: 'POST', body: { punchId } }),
 
   // ---- KYC ----
   digilockerInit: (redirectUrl) => apiFetch('/api/kyc/digilocker/init', { method: 'POST', body: redirectUrl ? { redirectUrl } : {} }),

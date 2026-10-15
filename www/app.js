@@ -1886,6 +1886,12 @@ async function hrReject(id) {
   try { await window.Api.rejectWorker(id, reason.trim()); toast('Rejected - worker notified', 'success'); renderHrApprovals(); }
   catch (e) { toast(e.message, 'error'); }
 }
+async function hrConfirmReferencePhoto(workerId, punchId) {
+  const ok = await askConfirm('Confirm this is the same person?', 'This selfie will replace the Aadhaar photo for every future punch-in face check for this worker — use this only when you are sure, e.g. the Aadhaar photo is old and no longer looks like them.');
+  if (!ok) return;
+  try { await window.Api.confirmReferencePhoto(workerId, punchId); toast('Reference photo updated — ask them to punch in again', 'success'); renderHrExceptions(); }
+  catch (e) { toast(e.message, 'error'); }
+}
 
 function renderHrAttendance() {
   const s = requireHr(); if (!s) return;
@@ -2280,6 +2286,7 @@ function renderHrExceptions() {
       // access) still sees whose attempt it was; only roles that can open a worker
       // record get the name as a link.
       const canView = hasPerm('workers.read');
+      const canConfirmFace = hasPerm('workers.approve');
       const sorted = [...blocked].sort((a, b) => b.ts - a.ts);
       const riskyOnly = risky.filter(p => p.result === 'ok').sort((a, b) => b.risk_score - a.risk_score);
       const nameLink = (p) => canView ? `<a href="javascript:void(0)" onclick="viewWorker('${p.worker_id}')" style="color:inherit">${esc(p.worker_name||p.worker_id)}</a>` : esc(p.worker_name||p.worker_id);
@@ -2293,6 +2300,7 @@ function renderHrExceptions() {
                 <b>${nameLink(p)}</b> - ${p.type.toUpperCase()} <span class="badge badge-bad">${esc(reasonLabel(p.reason))}</span><br/>
                 <span class="muted small">${new Date(p.ts).toLocaleString()} · GPS ±${p.accuracy != null ? Math.round(p.accuracy) : '?'}m · ${p.distance_m!=null?p.distance_m+'m from site':''}</span>
                 ${aiNoteHtml(p.face_match_note)}
+                ${canConfirmFace && p.reason === 'face_mismatch' ? `<div style="margin-top:6px"><button class="btn secondary small" onclick="hrConfirmReferencePhoto('${p.worker_id}','${p.id}')">Confirm — same person, use this photo going forward</button></div>` : ''}
               </div>
             </div>
           `).join('')}
