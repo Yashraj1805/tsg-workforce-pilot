@@ -712,6 +712,9 @@ function requireWorker() {
 // worker goes, so leaving and coming back resumes where they were.
 let regState = { step: 1 };
 const REG_STEPS = 5;
+// A select dropdown was the one field on this screen not built from tiles - inconsistent
+// with the rest of the app's tap-to-pick pattern (2026-10-23 UX audit).
+const GENDER_TILES = [{ id: 'male', hi: 'पुरुष', en: 'Male', icon: '👨' }, { id: 'female', hi: 'महिला', en: 'Female', icon: '👩' }, { id: 'other', hi: 'अन्य', en: 'Other', icon: '⚧' }];
 
 // Hindi first, English below.
 function bi(hi, en) {
@@ -779,6 +782,10 @@ async function regSave(fields, nextStep) {
 }
 
 // ---- 1 Consent (screen 4: read aloud, tick required, saved with date/time/version) ----
+// A scannable icon summary (2026-10-23 UX audit) goes above the full legal text, not
+// instead of it - the DPDP notice wording itself is untouched (pending legal sign-off,
+// see registrationOptions.js), only collapsed behind "Read the full consent text" so a
+// first-time worker isn't met with a wall of text as the very first screen in the app.
 function regConsent() {
   const c = regState.opts.consent;
   const w = regState.worker;
@@ -786,8 +793,18 @@ function regConsent() {
   renderShell(`
     <div class="card">
       ${regHeader(1, 'सहमति', 'Consent')}
-      ${currentLang !== 'en' ? `<p class="consent-text bi-hi">${esc(c.hi)}</p>` : ''}
-      ${currentLang !== 'hi' ? `<p class="consent-text bi-en">${esc(c.en)}</p>` : ''}
+      <div class="consent-summary">
+        <div class="consent-point"><span class="consent-icon">🪪</span>${bi('आपका मोबाइल, फोटो, आधार (सिर्फ़ छुपा नंबर), पैन, काम - सिर्फ़ पहचान जाँचने के लिए', 'Your mobile, photo, Aadhaar (masked only), PAN and job - only to verify your identity')}</div>
+        <div class="consent-point"><span class="consent-icon">📍</span>${bi('लोकेशन और सेल्फ़ी सिर्फ़ हाज़िरी लगाते समय ली जाती है', 'Location and selfie are taken only when you punch in or out')}</div>
+        <div class="consent-point"><span class="consent-icon">💰</span>${bi('आपकी हाज़िरी से ही आपके वेंडर को भुगतान होता है', 'Your attendance record is what pays your vendor')}</div>
+        <div class="consent-point"><span class="consent-icon">🗑️</span>${bi('हाज़िरी की सेल्फ़ी 90 दिन बाद अपने आप मिट जाती है', 'Attendance selfies are deleted automatically after 90 days')}</div>
+        <div class="consent-point"><span class="consent-icon">✋</span>${bi('आप कभी भी अपना डेटा देख/सुधार सकते हैं या सहमति वापस ले सकते हैं', 'You can see or correct your data, or withdraw consent, anytime')}</div>
+      </div>
+      <details class="consent-details">
+        <summary class="link-btn small">${biText('पूरी सहमति पढ़ें', 'Read the full consent text')}</summary>
+        ${currentLang !== 'en' ? `<p class="consent-text bi-hi">${esc(c.hi)}</p>` : ''}
+        ${currentLang !== 'hi' ? `<p class="consent-text bi-en">${esc(c.en)}</p>` : ''}
+      </details>
       <label class="consent-row" style="margin-top:14px"><input type="checkbox" id="f_consent" ${accepted ? 'checked' : ''} /><span>${bi('मैं सहमत हूँ', 'I agree')}</span></label>
       ${regNav(null, null, 'regConsentNext()')}
     </div>`);
@@ -818,19 +835,22 @@ function regAadhaarPan() {
       ${regState.aadhaarNameWarning ? `<div class="gps-status bad">${biText('आधार पर नाम है', 'Name on Aadhaar is')} "${esc(regState.aadhaarNameWarning)}" - ${biText('नीचे आपका नाम इससे मेल खाना चाहिए।', 'your name below must match it.')}
         <button class="btn secondary small" style="margin-top:6px" onclick="useAadhaarName()">${biText('आधार वाला नाम इस्तेमाल करें', 'Use Aadhaar name')}</button></div>` : ''}
       <div class="kyc-status ${w.aadhaar_verified ? 'ok' : ''}">${w.aadhaar_verified ? '✅ ' + bi('आधार सत्यापित', 'Aadhaar verified') + (w.aadhaar_masked ? ` - ${esc(w.aadhaar_masked)}` : '') : '⏳ ' + bi('आधार की पुष्टि बाकी है', 'Aadhaar not yet verified')}</div>
-      ${!w.aadhaar_verified ? `<button class="btn primary block big" onclick="startDigilocker()">🔐 ${bi('आधार OTP से पुष्टि करें', 'Verify Aadhaar with OTP')}</button>
-        <p class="muted small">${bi('OTP आपके आधार से जुड़े मोबाइल पर आएगा - आपकी फोटो, जानकारी और पैन भी यहीं से आएगा।', 'The OTP goes to the mobile linked to your Aadhaar - your photo, details and PAN come from here too.')}</p>
+      ${!w.aadhaar_verified ? `
+        <div class="info-summary">
+          <div class="info-point"><span class="info-icon">1️⃣</span>${bi('नीचे बटन दबाएँ - आपका फ़ोन ब्राउज़र में खुलेगा', 'Tap the button below - your phone will open a browser')}</div>
+          <div class="info-point"><span class="info-icon">2️⃣</span>${bi('आधार से जुड़े मोबाइल पर आया OTP डालें', 'Enter the OTP sent to the mobile linked to your Aadhaar')}</div>
+          <div class="info-point"><span class="info-icon">3️⃣</span>${bi('फिर वापस इस ऐप में आएँ - यहाँ एक बटन दबाकर पूरा करें', 'Then come back to this app - tap one button here to finish')}</div>
+        </div>
+        <button class="btn primary block big" onclick="startDigilocker()">🔐 ${bi('आधार OTP से पुष्टि करें', 'Verify Aadhaar with OTP')}</button>
+        <p class="muted small">${bi('आपकी फोटो, जानकारी और पैन भी यहीं से आएगा।', 'Your photo, details and PAN come from here too.')}</p>
         <button class="btn warn small block" style="margin-top:8px" onclick="callSiteHr()">📞 ${bi('मदद चाहिए? टीम लीड को कॉल करें', "Need help? Call Team Lead")}</button>` : ''}
       ${w.aadhaar_verified ? `
         <label>${t('fullName')}</label><input id="f_name" class="input" value="${esc(w.name||'')}" />
         <label>${t('fatherName')}</label><input id="f_father" class="input" value="${esc(w.father_name||'')}" />
         <label>${t('dob')}</label><input id="f_dob" type="date" class="input" value="${esc(w.dob||'')}" />
         <label>${t('gender')}</label>
-        <select id="f_gender" class="input">
-          <option value="male" ${w.gender==='male'?'selected':''}>${t('male')}</option>
-          <option value="female" ${w.gender==='female'?'selected':''}>${t('female')}</option>
-          <option value="other" ${w.gender==='other'?'selected':''}>${t('other')}</option>
-        </select>
+        <input type="hidden" id="f_gender" value="${esc(w.gender||'')}" />
+        ${tiles(GENDER_TILES, w.gender, 'regSetGender')}
         <label>${t('address')}</label><textarea id="f_address" class="input">${esc(w.address||'')}</textarea>
         <label>${t('emergencyContact')}</label><input id="f_emg" class="input" maxlength="10" inputmode="numeric" value="${esc(w.emergency_contact||'')}" />
         <div class="kyc-status ${w.pan_verified?'ok':''}" style="margin-top:14px">${w.pan_verified ? '✅ ' + bi('पैन की पुष्टि हो गई', 'PAN verified') + (w.pan_number ? ` · ${esc(w.pan_number.slice(0, 2))}XXXXXXX${esc(w.pan_number.slice(-1))}` : '') : '⏳ ' + bi('पैन की पुष्टि बाकी है', 'PAN not yet verified')}</div>
@@ -889,6 +909,10 @@ function regShowPanManual() {
   regState.panManual = true;
   renderRegStep(2);
 }
+function regSetGender(value) {
+  regState.worker = { ...regState.worker, ...captureAadhaarPanFormFields(), gender: value };
+  renderRegStep(2);
+}
 async function skipKycDev() {
   const captured = captureAadhaarPanFormFields();
   try {
@@ -917,6 +941,12 @@ async function startDigilocker() {
 function renderDigilockerContinueButton() {
   const container = document.querySelector('.content .card');
   if (!container) return;
+  // A worker who just switched to the browser and back needs to be told WHY they're
+  // tapping this, not just handed a bare button (2026-10-23 UX audit).
+  const note = document.createElement('p');
+  note.className = 'muted small';
+  note.textContent = biText('वापस आ गए? OTP भर दिया हो तो नीचे दबाएँ', "Back? If you've entered the OTP, tap below");
+  container.appendChild(note);
   const btn = document.createElement('button');
   btn.className = 'btn primary block';
   btn.textContent = biText('मैंने सत्यापन पूरा कर लिया है', "I've completed verification");
@@ -1046,7 +1076,9 @@ function regReview() {
 function regReviewRender() {
   const w = regState.worker, o = regState.opts;
   const label = (list, id) => { const x = list.find(i => i.id === id); return x ? `${x.hi || x.name_hi || ''} / ${x.en || x.name}` : '-'; };
-  const row = (hi, en, val, step) => `<tr><td class="muted">${bi(hi, en)}</td><td>${val}</td><td><button class="link-btn small" onclick="renderRegStep(${step})">✏️</button></td></tr>`;
+  // Icon-only edit buttons are a hard target to recognise and a small tap target (Fitts'
+  // Law) for low-literacy, first-time-smartphone users - label it (2026-10-23 UX audit).
+  const row = (hi, en, val, step) => `<tr><td class="muted">${bi(hi, en)}</td><td>${val}</td><td><button class="link-btn small" onclick="renderRegStep(${step})">✏️ ${biText('बदलें', 'Edit')}</button></td></tr>`;
   renderShell(`
     <div class="card">
       ${regHeader(5, 'जाँचें और भेजें', 'Check and submit')}
