@@ -711,7 +711,7 @@ function requireWorker() {
 // are picture tiles with a tick (rule 5). Everything is saved to the server as the
 // worker goes, so leaving and coming back resumes where they were.
 let regState = { step: 1 };
-const REG_STEPS = 7;
+const REG_STEPS = 5;
 
 // Hindi first, English below.
 function bi(hi, en) {
@@ -757,8 +757,8 @@ function renderRegister() {
     // Resume at the first unfinished step.
     if (!regState.resumed) {
       regState.resumed = true;
-      const done = [w.consent_version === opts.consent.version, !!w.aadhaar_verified && !!w.name,
-        !!w.pan_verified, !!w.job_id, !!(w.vendor_id && w.location_id), !!w.qualification];
+      const done = [w.consent_version === opts.consent.version, !!w.aadhaar_verified && !!w.name && !!w.pan_verified,
+        !!(w.job_id && w.vendor_id && w.location_id), !!w.qualification];
       const first = done.indexOf(false);
       regState.step = first === -1 ? REG_STEPS : first + 1;
     }
@@ -768,7 +768,7 @@ function renderRegister() {
 
 async function renderRegStep(step) {
   regState.step = step;
-  return [null, regConsent, regAadhaar, regPan, regJob, regVendorSite, regEducation, regReview][step]();
+  return [null, regConsent, regAadhaarPan, regWork, regEducation, regReview][step]();
 }
 async function regSave(fields, nextStep) {
   try {
@@ -800,21 +800,26 @@ async function regConsentNext() {
   } catch (e) { toast(e.message, 'error'); }
 }
 
-// ---- 3 Aadhaar QR (screen 6) - fills name, father's name, DOB, gender, address ----
+// ---- 2 Aadhaar + PAN, both via DigiLocker (screens 6+7 merged) ----
 // DigiLocker-only now (2026-10-15, Harpreet): the QR-photo/live-scanner paths are gone,
 // since a worker's photo has to come from somewhere, and only DigiLocker provides one -
 // see regPhoto's removal and kyc.js's digilocker/:id/complete. Every worker now proves
 // Aadhaar ownership through the OTP, no exceptions.
-function regAadhaar() {
+// Merged with the old standalone PAN screen (2026-10-23, Harpreet: "7 pages lagta hai,
+// aasan karo") - the same DigiLocker fetch already returns PAN along with Aadhaar for
+// most workers (see kyc.js), so a worker who completes DigiLocker once typically has
+// both ticked off before they ever see a "Next" button, cutting a whole screen for them.
+// The manual-PAN fallback (no PAN in the DigiLocker response) still works, just inline.
+function regAadhaarPan() {
   const w = regState.worker;
   renderShell(`
     <div class="card">
-      ${regHeader(2, 'आधार कार्ड', 'Aadhaar card')}
+      ${regHeader(2, 'आधार और पैन', 'Aadhaar and PAN')}
       ${regState.aadhaarNameWarning ? `<div class="gps-status bad">${biText('आधार पर नाम है', 'Name on Aadhaar is')} "${esc(regState.aadhaarNameWarning)}" - ${biText('नीचे आपका नाम इससे मेल खाना चाहिए।', 'your name below must match it.')}
         <button class="btn secondary small" style="margin-top:6px" onclick="useAadhaarName()">${biText('आधार वाला नाम इस्तेमाल करें', 'Use Aadhaar name')}</button></div>` : ''}
       <div class="kyc-status ${w.aadhaar_verified ? 'ok' : ''}">${w.aadhaar_verified ? '✅ ' + bi('आधार सत्यापित', 'Aadhaar verified') + (w.aadhaar_masked ? ` - ${esc(w.aadhaar_masked)}` : '') : '⏳ ' + bi('आधार की पुष्टि बाकी है', 'Aadhaar not yet verified')}</div>
       ${!w.aadhaar_verified ? `<button class="btn primary block big" onclick="startDigilocker()">🔐 ${bi('आधार OTP से पुष्टि करें', 'Verify Aadhaar with OTP')}</button>
-        <p class="muted small">${bi('OTP आपके आधार से जुड़े मोबाइल पर आएगा - आपकी फोटो और जानकारी भी यहीं से आएगी।', 'The OTP goes to the mobile linked to your Aadhaar - your photo and details come from here too.')}</p>
+        <p class="muted small">${bi('OTP आपके आधार से जुड़े मोबाइल पर आएगा - आपकी फोटो, जानकारी और पैन भी यहीं से आएगा।', 'The OTP goes to the mobile linked to your Aadhaar - your photo, details and PAN come from here too.')}</p>
         <button class="btn warn small block" style="margin-top:8px" onclick="callSiteHr()">📞 ${bi('मदद चाहिए? टीम लीड को कॉल करें', "Need help? Call Team Lead")}</button>` : ''}
       ${w.aadhaar_verified ? `
         <label>${t('fullName')}</label><input id="f_name" class="input" value="${esc(w.name||'')}" />
@@ -827,8 +832,28 @@ function regAadhaar() {
           <option value="other" ${w.gender==='other'?'selected':''}>${t('other')}</option>
         </select>
         <label>${t('address')}</label><textarea id="f_address" class="input">${esc(w.address||'')}</textarea>
-        <label>${t('emergencyContact')}</label><input id="f_emg" class="input" maxlength="10" inputmode="numeric" value="${esc(w.emergency_contact||'')}" />` : ''}
-      ${regNav(1, null, 'regAadhaarNext()', !w.aadhaar_verified)}
+        <label>${t('emergencyContact')}</label><input id="f_emg" class="input" maxlength="10" inputmode="numeric" value="${esc(w.emergency_contact||'')}" />
+        <div class="kyc-status ${w.pan_verified?'ok':''}" style="margin-top:14px">${w.pan_verified ? '✅ ' + bi('पैन की पुष्टि हो गई', 'PAN verified') + (w.pan_number ? ` · ${esc(w.pan_number.slice(0, 2))}XXXXXXX${esc(w.pan_number.slice(-1))}` : '') : '⏳ ' + bi('पैन की पुष्टि बाकी है', 'PAN not yet verified')}</div>
+        ${!w.pan_verified ? `
+          ${w.pan_photo_data_url ? `<img src="${imgSrc(w.pan_photo_data_url)}" alt="" class="selfie-preview" style="border-radius:8px;max-height:140px" />` : ''}
+          <button class="btn secondary block" onclick="regPanPhoto()">📷 ${w.pan_photo_data_url ? bi('पैन की फोटो फिर से लें', 'Retake PAN photo') : bi('पैन कार्ड की फोटो लें', 'Take photo of PAN card')}</button>
+          ${regState.panRead ? `<div class="kyc-status">${biText('फोटो से पैन पढ़ा गया', 'PAN read from photo')}: <b>${esc(regState.panRead.panNumber)}</b>${regState.panRead.nameOnCard ? ` · ${esc(regState.panRead.nameOnCard)}` : ''}</div>
+            <button class="btn primary block" onclick="verifyPan(true)">${biText('हाँ, यह पैन सत्यापित करें', 'Yes, verify this PAN')}</button>` : ''}
+          ${regState.panManual ? `
+            <input id="f_pan" class="input" maxlength="10" placeholder="ABCDE1234F" style="text-transform:uppercase" />
+            <button class="btn secondary block" onclick="verifyPan(false)">${biText('पैन सत्यापित करें', 'Verify PAN')}</button>
+          ` : `<button class="link-btn small" onclick="regShowPanManual()">${biText('फोटो नहीं ले पा रहे? पैन टाइप करें', "Can't take a photo? Type the PAN instead")}</button>`}
+        ` : ''}
+        ${(!w.pan_verified) && regState.opts.devSkipAllowed ? `
+          <div class="gps-status warn" style="margin-top:16px">
+            <div>${t('devSkipHint')}</div>
+            <button class="btn warn block" style="margin-top:8px" onclick="skipKycDev()">${t('devSkipButton')}</button>
+          </div>` : ''}
+        <details style="margin-top:12px"><summary class="link-btn small">${bi('बैंक पासबुक (अगर ज़रूरत हो)', 'Bank passbook (if needed)')}</summary>
+          ${w.bank_passbook_data_url ? `<img src="${imgSrc(w.bank_passbook_data_url)}" alt="" class="selfie-preview" style="border-radius:8px;max-height:120px" />` : ''}
+          <button class="btn secondary small" onclick="regPassbookPhoto()">📷 ${w.bank_passbook_data_url ? 'Retake' : 'Take photo'}</button>
+        </details>` : ''}
+      ${regNav(1, null, 'regAadhaarPanNext()', !(w.aadhaar_verified && w.pan_verified))}
     </div>`);
 }
 // The mismatch happens BEFORE aadhaar_verified is true (that's exactly when the name
@@ -840,50 +865,37 @@ async function useAadhaarName() {
   toast(biText('नाम ठीक किया जा रहा है…', 'Fixing name…'), 'info');
   if (await regSave({ name })) checkDigilockerComplete();
 }
-async function regAadhaarNext() {
+async function regAadhaarPanNext() {
   const get = id => document.getElementById(id).value.trim();
   const fields = { name: get('f_name'), fatherName: get('f_father'), dob: get('f_dob'), gender: get('f_gender'), address: get('f_address'), emergencyContact: get('f_emg') };
   if (!fields.name) { toast(biText('नाम ज़रूरी है', 'Name is required'), 'error'); return; }
   regSave(fields, 3);
 }
-
-// ---- 4 PAN photo + verification (screen 7), DigiLocker Aadhaar OTP ----
-function regPan() {
-  const w = regState.worker;
-  renderShell(`
-    <div class="card">
-      ${regHeader(3, 'पैन कार्ड', 'PAN card')}
-      ${!w.aadhaar_verified ? `<div class="gps-status warn">${bi('आधार की OTP पुष्टि अभी बाकी है - पिछले स्टेप में करें।', 'Aadhaar OTP verification is still pending - do it in the previous step.')}
-        <button class="btn secondary small" style="margin-top:6px" onclick="renderRegStep(2)">${bi('आधार पर जाएँ', 'Go to Aadhaar')}</button></div>` : ''}
-      <div class="kyc-status ${w.pan_verified?'ok':''}">${w.pan_verified ? '✅ ' + bi('पैन की पुष्टि हो गई', 'PAN verified') + (w.pan_number ? ` · ${esc(w.pan_number.slice(0, 2))}XXXXXXX${esc(w.pan_number.slice(-1))}` : '') : '⏳ ' + bi('पैन की पुष्टि बाकी है', 'PAN not yet verified')}</div>
-      ${!w.pan_verified ? `
-        ${w.pan_photo_data_url ? `<img src="${imgSrc(w.pan_photo_data_url)}" alt="" class="selfie-preview" style="border-radius:8px;max-height:140px" />` : ''}
-        <button class="btn secondary block" onclick="regPanPhoto()">📷 ${w.pan_photo_data_url ? bi('पैन की फोटो फिर से लें', 'Retake PAN photo') : bi('पैन कार्ड की फोटो लें', 'Take photo of PAN card')}</button>
-        ${regState.panRead ? `<div class="kyc-status">${biText('फोटो से पैन पढ़ा गया', 'PAN read from photo')}: <b>${esc(regState.panRead.panNumber)}</b>${regState.panRead.nameOnCard ? ` · ${esc(regState.panRead.nameOnCard)}` : ''}</div>
-          <button class="btn primary block" onclick="verifyPan(true)">${biText('हाँ, यह पैन सत्यापित करें', 'Yes, verify this PAN')}</button>` : ''}
-        ${regState.panManual ? `
-          <input id="f_pan" class="input" maxlength="10" placeholder="ABCDE1234F" style="text-transform:uppercase" />
-          <button class="btn secondary block" onclick="verifyPan(false)">${biText('पैन सत्यापित करें', 'Verify PAN')}</button>
-        ` : `<button class="link-btn small" onclick="regState.panManual=true;renderRegStep(3)">${biText('फोटो नहीं ले पा रहे? पैन टाइप करें', "Can't take a photo? Type the PAN instead")}</button>`}
-      ` : ''}
-      ${(!w.aadhaar_verified || !w.pan_verified) && regState.opts.devSkipAllowed ? `
-        <div class="gps-status warn" style="margin-top:16px">
-          <div>${t('devSkipHint')}</div>
-          <button class="btn warn block" style="margin-top:8px" onclick="skipKycDev()">${t('devSkipButton')}</button>
-        </div>` : ''}
-      <details style="margin-top:12px"><summary class="link-btn small">${bi('बैंक पासबुक (अगर ज़रूरत हो)', 'Bank passbook (if needed)')}</summary>
-        ${w.bank_passbook_data_url ? `<img src="${imgSrc(w.bank_passbook_data_url)}" alt="" class="selfie-preview" style="border-radius:8px;max-height:120px" />` : ''}
-        <button class="btn secondary small" onclick="regPassbookPhoto()">📷 ${w.bank_passbook_data_url ? 'Retake' : 'Take photo'}</button>
-      </details>
-      ${regNav(2, null, 'renderRegStep(4)', !(w.aadhaar_verified && w.pan_verified))}
-    </div>`);
+// A PAN action below the name/Aadhaar fields (photo, verify, passbook, dev-skip)
+// re-renders this same screen from saved server data - without this, whatever the
+// worker had typed into name/father/dob/etc but not yet submitted (that only happens on
+// "Next") would vanish the moment they tapped one of those buttons (2026-10-23, Harpreet:
+// reported the name field going blank after tapping a field below it). Call before
+// anything that replaces regState.worker, then spread the result back over the fresh
+// copy: `regState.worker = { ...fresh, ...captureAadhaarPanFormFields() }`.
+function captureAadhaarPanFormFields() {
+  const el = document.getElementById('f_name');
+  if (!el) return {}; // form not on screen yet (Aadhaar not verified) - nothing to capture
+  const get = id => { const e = document.getElementById(id); return e ? e.value : undefined; };
+  return { name: get('f_name'), father_name: get('f_father'), dob: get('f_dob'), gender: get('f_gender'), address: get('f_address'), emergency_contact: get('f_emg') };
+}
+function regShowPanManual() {
+  regState.worker = { ...regState.worker, ...captureAadhaarPanFormFields() };
+  regState.panManual = true;
+  renderRegStep(2);
 }
 async function skipKycDev() {
+  const captured = captureAadhaarPanFormFields();
   try {
     const result = await window.Api.skipKycDev();
-    regState.worker = result.worker;
+    regState.worker = { ...result.worker, ...captured };
     toast(biText('KYC छोड़ दिया गया (dev mode)', 'KYC skipped (dev mode)'), 'success');
-    renderRegStep(3);
+    renderRegStep(2);
   } catch (e) { toast(e.message, 'error'); }
 }
 async function startDigilocker() {
@@ -928,18 +940,20 @@ async function checkDigilockerComplete() {
 }
 // R04: PAN by photo - the server reads the number (OCR) and the worker only confirms it.
 async function regPanPhoto() {
+  const captured = captureAadhaarPanFormFields();
   const photo = await window.TSGNative.takeDocumentPhoto();
   if (!photo.ok) { toast(biText('कैमरा नहीं चला: ', 'Camera failed: ') + photo.error, 'error'); return; }
   toast(biText('पैन कार्ड पढ़ा जा रहा है…', 'Reading PAN card…'), 'info');
   try {
     regState.panRead = await window.Api.panPhoto(await shrinkDataUrl(photo.dataUrl, 1600, 0.85));
-    regState.worker = await window.Api.getMe();
-    renderRegStep(3);
+    regState.worker = { ...(await window.Api.getMe()), ...captured };
+    renderRegStep(2);
   } catch (e) {
+    regState.worker = { ...regState.worker, ...captured };
     regState.panRead = null;
     if (e.data && e.data.manualEntry) regState.panManual = true;
     toast(e.message, 'error');
-    renderRegStep(3);
+    renderRegStep(2);
   }
 }
 async function verifyPan(fromPhoto) {
@@ -948,33 +962,30 @@ async function verifyPan(fromPhoto) {
     pan = document.getElementById('f_pan').value.trim().toUpperCase();
     if (!/^[A-Z]{5}\d{4}[A-Z]$/.test(pan)) { toast(biText('सही पैन डालें, जैसे ABCDE1234F', 'Enter a valid PAN, e.g. ABCDE1234F'), 'error'); return; }
   }
+  const captured = captureAadhaarPanFormFields();
   try {
     const result = await window.Api.panVerify(pan); // no pan = verify the number read from the photo
-    regState.worker = result.worker;
+    regState.worker = { ...result.worker, ...captured };
     toast(biText('पैन सत्यापित हो गया', 'PAN verified'), 'success');
-    renderRegStep(3);
+    renderRegStep(2);
   } catch (e) { toast(e.message, 'error'); }
 }
 // Design rule 4: "bank passbook if needed" - optional.
 async function regPassbookPhoto() {
+  const captured = captureAadhaarPanFormFields();
   const photo = await window.TSGNative.takeDocumentPhoto();
   if (!photo.ok) { toast(biText('कैमरा नहीं चला: ', 'Camera failed: ') + photo.error, 'error'); return; }
-  if (await regSave({ bankPassbookDataUrl: await shrinkDataUrl(photo.dataUrl, 1600, 0.85) })) renderRegStep(3);
+  if (await regSave({ bankPassbookDataUrl: await shrinkDataUrl(photo.dataUrl, 1600, 0.85) })) {
+    regState.worker = { ...regState.worker, ...captured };
+    renderRegStep(2);
+  }
 }
 
-// ---- 4 Job (screen 8: one choice from the admin's list) ----
-function regJob() {
-  renderShell(`
-    <div class="card">
-      ${regHeader(4, 'आपका काम', 'Your job')}
-      ${tiles(regState.opts.jobs, regState.worker.job_id, 'regPickJob')}
-      ${regNav(3, null, 'renderRegStep(5)', !regState.worker.job_id)}
-    </div>`);
-}
-async function regPickJob(id) { if (await regSave({ jobId: id })) renderRegStep(4); }
-
-// ---- 5 Vendor + site (screen 9: vendor from admin list; site set by GPS) ----
-async function regVendorSite() {
+// ---- 3 Job + vendor + site (screens 8+9 merged: job from the admin list, vendor from
+// the admin list, site set by GPS) ----
+// Merged (2026-10-23, Harpreet: "7 pages lagta hai, aasan karo") - three quick picks
+// that all answer "what/where will you work", so they read as one screen instead of two.
+async function regWork() {
   await withLoading(() => window.Api.listVendors(), (allVendors) => {
     const w = regState.worker;
     // R01: only vendors with a current contract (the server refuses others anyway).
@@ -982,19 +993,22 @@ async function regVendorSite() {
     const vendors = allVendors.filter(v => v.id === w.vendor_id || (v.status !== 'inactive' && !(v.contract_end && v.contract_end < today) && !(v.contract_start && v.contract_start > today)));
     renderShell(`
       <div class="card">
-        ${regHeader(5, 'वेंडर और साइट', 'Vendor and site')}
-        <label>${t('vendor')}</label>
+        ${regHeader(3, 'आपका काम और जगह', 'Your job and site')}
+        <label>${bi('आपका काम', 'Your job')}</label>
+        ${tiles(regState.opts.jobs, w.job_id, 'regPickJob')}
+        <label style="margin-top:14px">${t('vendor')}</label>
         ${vendors.length === 0 ? `<div class="gps-status bad">${t('noVendorsLocationsYet')}</div>` :
           tiles(vendors.map(v => ({ id: v.id, en: v.name, icon: '🏢' })), w.vendor_id, 'regPickVendor')}
         <label style="margin-top:14px">${bi('काम की जगह', 'Work site')}</label>
         ${w.location_id ? `<div class="kyc-status ok">📍 ${esc(regState.siteName || (w.location && w.location.name) || 'Site set')}</div>` : ''}
         ${isAssisted() ? `<p class="muted small">Site is the Team Lead's location.</p>` :
           `<button class="btn ${w.location_id ? 'secondary' : 'primary'} block" onclick="regSiteFromGps()">📍 ${w.location_id ? bi('फिर से जाँचें', 'Check again') : bi('मेरी साइट GPS से पता करें', 'Find my site by GPS')}</button>`}
-        ${regNav(4, null, 'renderRegStep(6)', !(w.vendor_id && w.location_id))}
+        ${regNav(2, null, 'renderRegStep(4)', !(w.job_id && w.vendor_id && w.location_id))}
       </div>`);
   });
 }
-async function regPickVendor(id) { if (await regSave({ vendorId: id })) renderRegStep(5); }
+async function regPickJob(id) { if (await regSave({ jobId: id })) renderRegStep(3); }
+async function regPickVendor(id) { if (await regSave({ vendorId: id })) renderRegStep(3); }
 async function regSiteFromGps() {
   toast(t('gpsChecking'), 'info');
   const pos = await window.TSGNative.getPosition();
@@ -1004,7 +1018,7 @@ async function regSiteFromGps() {
     regState.worker = r.worker;
     regState.siteName = r.location.name;
     toast(`📍 ${r.location.name} (${r.location.distanceM} m)`, 'success');
-    renderRegStep(5);
+    renderRegStep(3);
   } catch (e) { toast(e.message, 'error'); }
 }
 
@@ -1013,18 +1027,18 @@ function regEducation() {
   const w = regState.worker;
   renderShell(`
     <div class="card">
-      ${regHeader(6, 'पढ़ाई और अनुभव', 'Education and experience')}
+      ${regHeader(4, 'पढ़ाई और अनुभव', 'Education and experience')}
       <label>${bi('पढ़ाई', 'Education')}</label>
       ${tiles(regState.opts.education, w.qualification, 'regPickEducation')}
       <label style="margin-top:14px">${bi('अनुभव', 'Experience')}</label>
       ${tiles(regState.opts.experience, w.experience, 'regPickExperience')}
-      ${regNav(5, null, 'renderRegStep(7)', !w.qualification)}
+      ${regNav(3, null, 'renderRegStep(5)', !w.qualification)}
     </div>`);
 }
-async function regPickEducation(id) { if (await regSave({ qualification: id })) renderRegStep(6); }
-async function regPickExperience(id) { if (await regSave({ experience: id })) renderRegStep(6); }
+async function regPickEducation(id) { if (await regSave({ qualification: id })) renderRegStep(4); }
+async function regPickExperience(id) { if (await regSave({ experience: id })) renderRegStep(4); }
 
-// ---- 8 Review and submit (screen 11) ----
+// ---- 5 Review and submit (screen 11) ----
 function regReview() {
   // Reload so vendor/site names (joined by GET /me) are current.
   withLoading(() => window.Api.getMe(), (fresh) => { regState.worker = fresh; regReviewRender(); });
@@ -1035,18 +1049,18 @@ function regReviewRender() {
   const row = (hi, en, val, step) => `<tr><td class="muted">${bi(hi, en)}</td><td>${val}</td><td><button class="link-btn small" onclick="renderRegStep(${step})">✏️</button></td></tr>`;
   renderShell(`
     <div class="card">
-      ${regHeader(7, 'जाँचें और भेजें', 'Check and submit')}
+      ${regHeader(5, 'जाँचें और भेजें', 'Check and submit')}
       ${w.photo_data_url ? `<img src="${imgSrc(w.photo_data_url)}" alt="" class="avatar" style="width:80px;height:80px;display:block;margin:0 auto 10px" />` : ''}
       <table class="tbl">
         ${row('नाम', 'Name', esc(w.name || '-'), 2)}
         ${row('आधार', 'Aadhaar', `${esc(w.aadhaar_masked || '-')} ${w.aadhaar_verified ? '✅' : '⏳'}`, 2)}
-        ${row('पैन', 'PAN', `${w.pan_number ? '••••••' + esc(w.pan_number.slice(-4)) : '-'} ${w.pan_verified ? '✅' : '⏳'}`, 3)}
-        ${row('काम', 'Job', esc(label(o.jobs, w.job_id)), 4)}
-        ${row('वेंडर / साइट', 'Vendor / site', `${esc((w.vendor && w.vendor.name) || '-')} / ${esc((w.location && w.location.name) || regState.siteName || '-')}`, 5)}
-        ${row('पढ़ाई', 'Education', esc(label(o.education, w.qualification)), 6)}
-        ${row('अनुभव', 'Experience', esc(label(o.experience, w.experience)), 6)}
+        ${row('पैन', 'PAN', `${w.pan_number ? '••••••' + esc(w.pan_number.slice(-4)) : '-'} ${w.pan_verified ? '✅' : '⏳'}`, 2)}
+        ${row('काम', 'Job', esc(label(o.jobs, w.job_id)), 3)}
+        ${row('वेंडर / साइट', 'Vendor / site', `${esc((w.vendor && w.vendor.name) || '-')} / ${esc((w.location && w.location.name) || regState.siteName || '-')}`, 3)}
+        ${row('पढ़ाई', 'Education', esc(label(o.education, w.qualification)), 4)}
+        ${row('अनुभव', 'Experience', esc(label(o.experience, w.experience)), 4)}
       </table>
-      ${regNav(6, bi('HR को भेजें', 'Submit to HR'), 'regSubmit()')}
+      ${regNav(4, bi('HR को भेजें', 'Submit to HR'), 'regSubmit()')}
     </div>`);
 }
 async function regSubmit() {
