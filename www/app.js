@@ -535,6 +535,7 @@ const ADMIN_ROLE_TILES = [
   { role: 'mis_finance', icon: 'ledger', hi: 'फाइनेंस / एमआईएस', en: 'Finance / MIS' },
   { role: 'security', icon: 'search', hi: 'सिक्योरिटी', en: 'Security' },
   { role: 'system_admin', icon: 'key', hi: 'सिस्टम एडमिन', en: 'System Admin' },
+  { role: 'super_admin', icon: 'key', hi: 'सुपर एडमिन', en: 'Super Admin' },
 ];
 // Hidden escape hatch: 7 taps on the app name within 3 s clears the device mode (and
 // any session) and brings the chooser back - for an admin re-purposing a phone or
