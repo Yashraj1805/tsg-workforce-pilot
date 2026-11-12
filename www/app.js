@@ -473,9 +473,22 @@ function navLink(href, iconName, label, forceActive) {
   return `<a href="${href}" class="${active ? 'active' : ''}"><span class="nav-icon">${icon(iconName)}</span>${label}</a>`;
 }
 
+// Office-type staff (Auditor, IT, etc. - set as the worker's job in Masters) get the
+// "My Attendance" calendar tab; day-to-day field workers (security, housekeeping,
+// drivers...) only punch in/out, so that tab would just confuse them (Harpreet, 2026-11-03).
+function isOfficeDesignation(designation) {
+  const d = (designation || '').trim().toLowerCase();
+  if (!d) return false;
+  return /audit/.test(d) || /\bit\b/.test(d);
+}
 function renderNav(role) {
   if (role === 'kiosk') return '';
   if (role === 'worker') {
+    const s = getSession();
+    const isOffice = isOfficeDesignation(s && s.designation);
+    // Day-to-day field workers (Harpreet, 2026-11-03): only punch in/out - no Attendance,
+    // no Menu tab. Language switch still works via the top bar on every screen.
+    if (!isOffice) return `<nav class="bottom-nav">${navLink('#/w/home', 'home', t('home'))}</nav>`;
     return `<nav class="bottom-nav">
       ${navLink('#/w/home', 'home', t('home'))}
       ${navLink('#/w/attendance', 'calendar', t('attendance'))}
@@ -668,11 +681,12 @@ async function workerRequestOtp(resend, channel) {
   try {
     const result = await window.Api.workerOtpRequest(mobile, channel);
     loginState = { step: 'otp', mobile };
-    // Temporary (Harpreet, 2026-10-14): no WhatsApp/SMS gateway is live yet, so while
-    // DEV_BYPASS is set the server echoes the OTP back instead of delivering it (devOtp)
-    // - skip straight to verifying with that code so entering the mobile number alone
-    // logs a worker in. Nothing to undo later: the day DEV_BYPASS comes off Railway,
-    // devOtp stops arriving and this block simply never runs again.
+    // Temporary (Harpreet, 2026-10-14; extended 2026-10-30): no WhatsApp/SMS gateway is
+    // live yet, so while DEV_BYPASS or (for real worker logins) SKIP_WORKER_OTP is set,
+    // the server echoes the OTP back instead of delivering it (devOtp) - skip straight
+    // to verifying with that code so entering the mobile number alone logs a worker in.
+    // Nothing to undo later: the day the env var comes off Railway, devOtp stops
+    // arriving and this block simply never runs again.
     if (result.devOtp) return workerVerifyOtp(result.devOtp);
     renderShell(`
       <div class="card center-card">
@@ -843,8 +857,7 @@ function regAadhaarPan() {
           <div class="info-point"><span class="info-icon">3️⃣</span>${bi('फिर वापस इस ऐप में आएँ - यहाँ एक बटन दबाकर पूरा करें', 'Then come back to this app - tap one button here to finish')}</div>
         </div>
         <button class="btn primary block big" onclick="startDigilocker()">🔐 ${bi('आधार OTP से पुष्टि करें', 'Verify Aadhaar with OTP')}</button>
-        <p class="muted small">${bi('आपकी फोटो, जानकारी और पैन भी यहीं से आएगा।', 'Your photo, details and PAN come from here too.')}</p>
-        <button class="btn warn small block" style="margin-top:8px" onclick="callSiteHr()">📞 ${bi('मदद चाहिए? टीम लीड को कॉल करें', "Need help? Call Team Lead")}</button>` : ''}
+        <p class="muted small">${bi('आपकी फोटो, जानकारी और पैन भी यहीं से आएगा।', 'Your photo, details and PAN come from here too.')}</p>` : ''}
       ${w.aadhaar_verified ? `
         <label>${t('fullName')}</label><input id="f_name" class="input" value="${esc(w.name||'')}" />
         <label>${t('fatherName')}</label><input id="f_father" class="input" value="${esc(w.father_name||'')}" />
@@ -1125,7 +1138,6 @@ function renderPending() {
           <h3>${bi('पंजीकरण स्वीकार नहीं हुआ', 'Registration not approved')}</h3>
           ${w.reject_reason ? `<p><b>${bi('कारण', 'Reason')}:</b> ${esc(w.reject_reason)}</p>` : ''}
           <p class="muted">${bi('मदद के लिए टीम लीड से बात करें।', 'Talk to your Team Lead for help.')}</p>
-          ${(w.siteHr && w.siteHr.phone) ? `<a class="btn primary block" href="tel:${esc(w.siteHr.phone)}">📞 ${bi('टीम लीड को कॉल करें', 'Call Team Lead')}</a>` : ''}
           <button class="btn secondary block" onclick="renderPending()">${bi('फिर से देखें', 'Check again')}</button>
         </div>`);
       return;
@@ -1134,7 +1146,6 @@ function renderPending() {
       <div class="card center-card">
         <h3>${t('pendingTitle')}</h3>
         <p>${t('pendingBody')}</p>
-        ${(w.siteHr && w.siteHr.phone) ? `<a class="btn secondary block" href="tel:${esc(w.siteHr.phone)}">📞 ${bi('टीम लीड को कॉल करें', 'Call Team Lead')}</a>` : ''}
         <button class="btn secondary block" onclick="renderPending()">${bi('फिर से देखें', 'Check again')}</button>
         ${w.status === 'sent_back' ? `<p class="badge badge-warn">Sent back: ${esc(w.send_back_reason||'')}</p><button class="btn secondary" onclick="location.hash='#/w/register';render()">Edit & resubmit</button>` : ''}
         <div class="worker-summary">
@@ -1152,6 +1163,10 @@ async function loadWorkerHomeData() {
   try {
     const [w, punches] = await Promise.all([window.Api.getMe(), window.Api.myPunches()]);
     try { localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ w, punches })); } catch (e) { /* storage full */ }
+    // Cached on the session (not just window._myWorker) so renderNav can decide the
+    // Attendance tab's visibility on the very first paint too, not only after this load.
+    const s = getSession();
+    if (s && s.designation !== w.designation) setSessionData({ ...s, designation: w.designation });
     return { w, punches, offline: false };
   } catch (e) {
     if (e.status !== 0) throw e;
@@ -1520,6 +1535,11 @@ async function loadWorkerAttendance() {
   renderShell(`<div class="card">${spinnerRow('Loading…')}</div>`);
   try {
     const [me, punches, myRegs] = await Promise.all([window.Api.getMe(), window.Api.myPunches(), window.Api.myRegularisations()]);
+    const s = getSession();
+    if (s && s.designation !== me.designation) setSessionData({ ...s, designation: me.designation });
+    // Guards the route itself, not just the nav tab - a normal field worker who still has
+    // this hash saved/bookmarked gets sent back to punch in/out instead of the calendar.
+    if (!isOfficeDesignation(me.designation)) { location.hash = '#/w/home'; render(); return; }
     window._myWorker = me;
     window._calData = { me, punches, myRegs };
     if (!window._calMonth) window._calMonth = todayStr(Date.now()).slice(0, 7);
@@ -1588,7 +1608,6 @@ function renderWorkerCalendar() {
       </div>
       <div id="calDay"></div>
       <p class="muted small" style="margin-top:10px">${t('missedPunchHint')}</p>
-      <button class="btn warn block" onclick="callSiteHr()">📞 ${t('callSiteHr')}</button>
     </div>
   `);
 }
@@ -1607,19 +1626,13 @@ function showCalDay(dayStr) {
       ${reg ? `<div class="small muted">${biText('मिस्ड-पंच अनुरोध', 'Missed-punch request')}: ${esc(reg.status)}</div>` : ''}
     </div>`;
 }
-function callSiteHr() {
-  const w = window._myWorker;
-  // BRD §11 screen 10: the button calls the Team Lead at the worker's site; the vendor's
-  // number is only a fallback when no Team Lead phone is set up yet.
-  const phone = (w && w.siteHr && w.siteHr.phone) || (w && w.vendor && w.vendor.phone);
-  if (!phone) { toast(biText('टीम लीड का फ़ोन नंबर अभी सेट नहीं है - अपने सुपरवाइज़र से पूछें', 'No Team Lead phone number set up yet - ask your supervisor'), 'error'); return; }
-  toast(t('missedPunchBody'), 'info');
-  location.href = 'tel:' + phone;
-}
-
 function renderWorkerMenu() {
   if (!requireWorker()) return;
   withLoading(() => window.Api.getMe(), (w) => {
+    const s = getSession();
+    if (s && s.designation !== w.designation) setSessionData({ ...s, designation: w.designation });
+    // Field workers have no Menu tab (see renderNav) - guards a stale deep link too.
+    if (!isOfficeDesignation(w.designation)) { location.hash = '#/w/home'; render(); return; }
     renderShell(`
       <div class="card">
         <div class="profile-header">
@@ -1650,8 +1663,7 @@ function renderWorkerMenu() {
             <button class="lang-btn on-light ${currentLang==='hi'?'active':''}" onclick="switchLang('hi')">HI</button>
           </div>
         </div>
-        <button class="btn secondary block" style="margin-top:14px" onclick="callSiteHr()">${t('callSiteHr')}</button>
-        <button class="btn danger block" style="margin-top:8px" onclick="location.hash='#/w/logout-confirm';render()">${t('logout')}</button>
+        <button class="btn danger block" style="margin-top:14px" onclick="location.hash='#/w/logout-confirm';render()">${t('logout')}</button>
       </div>
     `);
   });
@@ -3358,7 +3370,7 @@ function renderUserForm(roles, locations, vendors) {
       <h3>${isNew ? 'Add user' : 'Edit: ' + esc(u.email)}</h3>
       <label>${t('name')}</label><input id="au_name" class="input" value="${esc(u.name || '')}" />
       ${isNew ? `<label>Email</label><input id="au_email" class="input" placeholder="name@thesachdevgroup.com" />` : ''}
-      <label>Mobile (Team Lead: workers' missed-punch button calls this)</label><input id="au_phone" class="input" maxlength="10" inputmode="numeric" value="${esc(u.phone || '')}" />
+      <label>Mobile</label><input id="au_phone" class="input" maxlength="10" inputmode="numeric" value="${esc(u.phone || '')}" />
       <label>Role</label>
       <select id="au_role" class="input" onchange="syncUserScopeFields()">${roles.map(r => `<option value="${r.id}" ${u.role === r.id ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select>
       <div id="au_loc_wrap"><label>${t('location')}</label>
