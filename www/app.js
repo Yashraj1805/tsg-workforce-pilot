@@ -45,7 +45,7 @@ function statusBadge(status) {
   const map = {
     present: ['badge-ok', 'Present'], half_day: ['badge-warn', 'Half day'],
     missed_punch_out: ['badge-warn', 'Missed punch-out'], absent: ['badge-bad', 'Absent'],
-    pending: ['badge-warn', 'Pending'], approved: ['badge-ok', 'Approved'],
+    pending_admin: ['badge-warn', 'Pending admin check'], pending: ['badge-warn', 'Pending HR approval'], approved: ['badge-ok', 'Approved'],
     rejected: ['badge-bad', 'Rejected'], sent_back: ['badge-warn', 'Sent back'], exited: ['badge-neutral', 'Exited'],
   };
   const [cls, label] = map[status] || ['badge-neutral', status];
@@ -398,7 +398,7 @@ function labelTables(root) {
 const ROLE_LABELS = {
   reporting_manager: 'Reporting Manager', site_hr: 'Team Lead', central_hr: 'Central HR',
   location_head: 'Location Head', vendor_coordinator: 'Vendor Coordinator',
-  mis_finance: 'MIS / Finance', security: 'Security', system_admin: 'System Admin',
+  mis_finance: 'MIS / Finance', security: 'Security', system_admin: 'System Admin', admin: 'Admin',
 };
 function isAdminSession(s) { return !!s && s.role !== 'worker' && s.role !== 'kiosk'; }
 function hasPerm(p) { const s = getSession(); return !!(s && s.permissions && s.permissions.includes(p)); }
@@ -417,7 +417,7 @@ const ADMIN_SCREENS = [
   { hash: '#/hr/location-dashboard', icon: 'chart', label: () => 'My location', perms: ['workers.read', 'punches.read'], nav: true, onlyRole: ['location_head'] },
   { hash: '#/hr/finance-dashboard', icon: 'chart', label: () => 'Finance overview', perms: ['billing.read'], nav: true, onlyRole: ['mis_finance'] },
   { hash: '#/hr/dashboard', icon: 'chart', label: () => dashLabel(), perms: ['workers.read', 'punches.read'], nav: true, hiddenIfVisible: ['#/hr/location-dashboard', '#/hr/finance-dashboard'] },
-  { hash: '#/hr/approvals', icon: 'check', label: () => t('hrApprovals'), perms: ['workers.approve'], nav: true },
+  { hash: '#/hr/approvals', icon: 'check', label: () => t('hrApprovals'), perms: [], anyPerms: ['workers.approve', 'workers.first_approve'], nav: true },
   { hash: '#/hr/assist', icon: 'user', label: () => 'Register worker', perms: ['workers.register_assisted'], nav: true },
   { hash: '#/hr/attendance', icon: 'calendar', label: () => t('hrAttendance'), perms: ['workers.read', 'punches.read'], nav: true },
   { hash: '#/hr/exceptions', icon: 'warn', label: () => t('hrExceptions'), perms: ['punches.read'], nav: true },
@@ -447,6 +447,10 @@ function screenVisible(x) {
   const role = s && s.role;
   if (x.onlyRole && !x.onlyRole.includes(role)) return false;
   if (!x.perms.every(hasPerm)) return false;
+  // anyPerms: OR semantics, for a screen two different roles can reach via two different
+  // permissions (e.g. Approvals: Central HR via workers.approve, Admin dept via
+  // workers.first_approve) - perms stays AND-only for everything else.
+  if (x.anyPerms && !x.anyPerms.some(hasPerm)) return false;
   if (x.hiddenIfVisible && x.hiddenIfVisible.some(h => { const other = ADMIN_SCREENS.find(y => y.hash === h); return other && screenVisible(other); })) return false;
   return true;
 }
@@ -548,6 +552,7 @@ const ADMIN_ROLE_TILES = [
   { role: 'mis_finance', icon: 'ledger', hi: 'फाइनेंस / एमआईएस', en: 'Finance / MIS' },
   { role: 'security', icon: 'search', hi: 'सिक्योरिटी', en: 'Security' },
   { role: 'system_admin', icon: 'key', hi: 'सिस्टम एडमिन', en: 'System Admin' },
+  { role: 'admin', icon: 'user', hi: 'एडमिन', en: 'Admin' },
   { role: 'super_admin', icon: 'key', hi: 'सुपर एडमिन', en: 'Super Admin' },
 ];
 // Hidden escape hatch: 7 taps on the app name within 3 s clears the device mode (and
@@ -1830,9 +1835,17 @@ async function downloadReport(kind) {
 
 function renderHrApprovals() {
   const s = requireHr(); if (!s) return;
-  withLoading(() => Promise.all([window.Api.listWorkers(), window.Api.listReportingManagers()]), ([all, managers]) => {
+  // Two-step approval (Harpreet, 2026-11-13): Admin department's first check
+  // ('pending_admin') comes before Central HR's final approval ('pending'). A viewer
+  // only ever acts on the stage their own permission covers; super_admin holds both.
+  const canFirstApprove = hasPerm('workers.first_approve');
+  const canApprove = hasPerm('workers.approve');
+  // Reporting-manager picker is only needed for the final-approval form below.
+  withLoading(() => Promise.all([window.Api.listWorkers(), canApprove ? window.Api.listReportingManagers() : Promise.resolve([])]), ([all, managers]) => {
     window._knownManagers = managers;
-    const pending = all.filter(w => w.status === 'pending' || w.status === 'sent_back');
+    const pending = all.filter(w =>
+      (canFirstApprove && w.status === 'pending_admin') ||
+      (canApprove && (w.status === 'pending' || w.status === 'sent_back')));
     window._approvalWorkers = pending;
     renderShell(`
       <div class="card">
@@ -1850,7 +1863,9 @@ function renderHrApprovals() {
               ${w.registered_by ? `<br/><span class="muted small">Registered in person by ${esc(w.registered_by)}</span>` : ""}
             </div>
             <div class="approval-actions">
-              ${w.status === 'sent_back' ? `<span class="muted small">Waiting for the worker to resubmit</span>` : `<button class="btn primary small" onclick="hrApprove('${w.id}')">${t('approve')}</button>
+              ${w.status === 'sent_back' ? `<span class="muted small">Waiting for the worker to resubmit</span>` :
+                w.status === 'pending_admin' ? `<button class="btn primary small" onclick="hrFirstApprove('${w.id}')">First approve</button>
+              <button class="btn secondary small" onclick="hrSendBack('${w.id}')">${t('sendBack')}</button>` : `<button class="btn primary small" onclick="hrApprove('${w.id}')">${t('approve')}</button>
               <button class="btn secondary small" onclick="hrSendBack('${w.id}')">${t('sendBack')}</button>`}
               <button class="btn danger small" onclick="hrReject('${w.id}')">${t('reject')}</button>
             </div>
@@ -1859,6 +1874,14 @@ function renderHrApprovals() {
       </div>
     `);
   });
+}
+// Admin department's first check - no reporting-manager form, just a confirm (the
+// server itself has no document/face-check gate at this stage, see routes/workers.js).
+async function hrFirstApprove(id) {
+  const ok = await askConfirm('First approve this worker?', 'Confirms this is genuinely the person who showed up/joined. Central HR still does the final approval after this.');
+  if (!ok) return;
+  try { await window.Api.firstApproveWorker(id); toast('First approved', 'success'); renderHrApprovals(); }
+  catch (e) { toast(e.message, 'error'); }
 }
 // R06: result of the server's duplicate/blacklist face check at submit. Anything other
 // than a clean "no match" is highlighted so HR compares the photos before approving.
@@ -2219,7 +2242,11 @@ function renderHrWorkerDetail() {
   if (!id) { location.hash = '#/hr/workers'; render(); return; }
   withLoading(
     () => Promise.all([
-      window.Api.getWorkerById(id), window.Api.listPunches({ workerId: id, full: '1' }), window.Api.workerHistory(id),
+      window.Api.getWorkerById(id),
+      // Admin dept (workers.first_approve) sees the profile but has no punches.read -
+      // their job is confirming identity, not reviewing attendance.
+      hasPerm('punches.read') ? window.Api.listPunches({ workerId: id, full: '1' }) : Promise.resolve([]),
+      window.Api.workerHistory(id),
       (hasPerm('workers.manage') || hasPerm('requests.raise')) ? Promise.all([window.Api.listLocations(), window.Api.listVendors()]) : Promise.resolve([[], []]),
     ]),
     ([w, punches, history, [locations, vendors]]) => {

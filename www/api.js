@@ -121,6 +121,7 @@ const Api = {
   getWorkerById: (id) => apiFetch('/api/workers/' + id),
   absenteeismRisk: (id) => apiFetch('/api/workers/' + id + '/absenteeism-risk'),
   approveWorker: (id, manager) => apiFetch(`/api/workers/${id}/approve`, { method: 'POST', body: manager }),
+  firstApproveWorker: (id) => apiFetch(`/api/workers/${id}/first-approve`, { method: 'POST', body: {} }),
   transferWorker: (id, body) => apiFetch(`/api/workers/${id}/transfer`, { method: 'POST', body }),
   exitWorker: (id, body) => apiFetch(`/api/workers/${id}/exit`, { method: 'POST', body }),
   resetWorkerDevice: (id, reason) => apiFetch(`/api/workers/${id}/reset-device`, { method: 'POST', body: { reason } }),
