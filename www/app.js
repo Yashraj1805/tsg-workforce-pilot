@@ -1271,7 +1271,7 @@ async function checkMyLocation() {
 }
 
 // ---- Hands-free punch selfie: live camera preview (native, behind the WebView) with
-// a circular guide overlay. Every ~1.2s the current frame is checked by Gemini for "is
+// a circular guide overlay. Every ~1.2s the current frame is checked by OpenAI for "is
 // a face framed here" (geminiClient.detectFace, server-side) - no shutter tap needed.
 // Once detected, a full-quality frame is captured automatically and used as the punch
 // selfie, which then goes through the actual identity check (compareFaces) as part of
@@ -1308,7 +1308,7 @@ function scanFaceForPunch() {
 
       let stopped = false;
       let attempts = 0;
-      let apiFails = 0; // consecutive detect-call failures (Gemini down / no network) → offer a manual shutter
+      let apiFails = 0; // consecutive detect-call failures (OpenAI down / no network) → offer a manual shutter
       const MAX_ATTEMPTS = 20; // each attempt is faster now (smaller image, less dead time), so more fit in roughly the same wall-clock budget
       const shutter = async () => {
         if (stopped) return;
@@ -1368,7 +1368,7 @@ function scanFaceForPunch() {
         } catch (e) {
           if (stopped) return;
           statusEl.textContent = e.message || t('scanHint');
-          // Two failed polls in a row (503 Gemini, timeout, 5xx): don't burn five minutes
+          // Two failed polls in a row (503 OpenAI, timeout, 5xx): don't burn five minutes
           // retrying - let the person take the photo themselves; the server still runs the
           // real face match on it.
           if (++apiFails >= 2) offerShutter();
@@ -1380,7 +1380,7 @@ function scanFaceForPunch() {
         // camera warm-up, not an actual spoof attempt). Only start offering frames once
         // the preview has had at least one full cycle to stabilize.
         if (attempts >= 2) prevSampleDataUrl = sample.dataUrl;
-        // The round trip itself (upload + Gemini inference) already paces each attempt -
+        // The round trip itself (upload + OpenAI inference) already paces each attempt -
         // this just stops back-to-back hammering if a response ever comes back instantly.
         setTimeout(loop, 300);
       }
@@ -1471,7 +1471,7 @@ async function syncOfflinePunches() {
       } catch (e) {
         if (e.status === 0) break; // still offline - try again later
         // Only a definitive refusal (bad request, forbidden, already punched, failed a
-        // check) drops the punch. A 401 (session expired), 429 or any server/Gemini
+        // check) drops the punch. A 401 (session expired), 429 or any server/OpenAI
         // outage keeps it queued - it was being deleted on those too, losing real days.
         if (![400, 403, 409, 422].includes(e.status)) { if (e.status === 401) toast(bi('सेशन खत्म - दोबारा लॉगिन करें, पंच सुरक्षित है', 'Session expired - sign in again, your punch is kept'), 'error'); break; }
         toast(`${item.payload.type === 'in' ? bi('पंच इन', 'Punch-in') : bi('पंच आउट', 'Punch-out')} ${fmtTime(item.capturedAt)} ${bi('स्वीकार नहीं हुआ', 'not accepted')}: ${e.message}`, 'error');
