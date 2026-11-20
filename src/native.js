@@ -96,9 +96,15 @@ async function grabPreviewSample() {
 }
 
 // Full-quality frame once a face has been detected, used as the actual punch selfie.
+// width/height are explicit (not left at the plugin's "0 = device default") because on
+// at least some devices that default path picks a tiny ~192x144 picture size instead of
+// a real one (confirmed live: a punch-out selfie came back 192x144 vs. an expected
+// closer to a megapixel, which left the server's AI face-match too little detail to be
+// confident - see geminiClient.js's compareFaces). 1280x960 (4:3, matches the preview)
+// is comfortably above what shrinkDataUrl(…, 960, 0.8) in app.js downscales to anyway.
 async function capturePreviewPhoto() {
   try {
-    const result = await CameraPreview.capture({ quality: 80 });
+    const result = await CameraPreview.capture({ width: 1280, height: 960, quality: 80 });
     return { ok: true, dataUrl: 'data:image/jpeg;base64,' + result.value };
   } catch (err) {
     return { ok: false, error: (err && err.message) || 'Could not capture photo' };
