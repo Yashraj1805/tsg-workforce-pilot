@@ -1,6 +1,9 @@
 node_modules/
 www/native-bundle.js
 
+# OTA release service-account credentials (scripts/release-ota.js)
+.env
+
 # Android / Gradle build output
 android/.gradle/
 android/app/build/

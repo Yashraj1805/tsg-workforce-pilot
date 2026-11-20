@@ -4,15 +4,25 @@
 // the app picks this up on its next launch/foreground — no APK rebuild, no reinstall.
 //
 // Usage:
-//   OTA_EMAIL=... OTA_PASSWORD=... node scripts/release-ota.js [--base <backend-url>]
-//
-// OTA_EMAIL must be an hr_users account with the app.ota_publish permission
-// (system_admin or super_admin role - see rbac.js).
+//   node scripts/release-ota.js [--base <backend-url>]
+//   (reads OTA_EMAIL / OTA_PASSWORD from .env — a dedicated system_admin service
+//   account, ota_release@thesachdevgroup.com, created only for this; see rbac.js's
+//   app.ota_publish permission. .env is gitignored, never commit it.)
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execSync } = require('child_process');
 const archiver = require('archiver');
+
+// No dotenv dependency just for two lines - .env here is KEY=VALUE, one per line.
+(function loadEnv() {
+  const envPath = path.join(__dirname, '..', '.env');
+  if (!fs.existsSync(envPath)) return;
+  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+    const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2];
+  }
+})();
 
 const ROOT = path.join(__dirname, '..');
 const WWW_DIR = path.join(ROOT, 'www');

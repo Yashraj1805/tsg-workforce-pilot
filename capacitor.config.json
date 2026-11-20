@@ -10,7 +10,8 @@
   },
   "plugins": {
     "CapacitorUpdater": {
-      "autoUpdate": "off"
+      "autoUpdate": false,
+      "statsUrl": ""
     }
   }
 }
