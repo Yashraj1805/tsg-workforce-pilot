@@ -36,8 +36,16 @@ function setSessionData(s) {
   // keeps the mode (the login screen for that mode comes straight up); only the hidden
   // "switch mode" gesture (app.js) clears it.
   if (s && s.role && !s.assisted) setAppMode(s.role === 'kiosk' ? 'kiosk' : s.role === 'worker' ? 'worker' : 'hr');
+  // app.js's withLoading() dashboard cache - a different account signing in on the same
+  // device (or an assisted-registration handoff) must never render the previous
+  // session's cached screen. clearWithLoadingCache is defined later (app.js loads after
+  // this file) but already exists by the time any real session change happens.
+  if (typeof clearWithLoadingCache === 'function') clearWithLoadingCache();
 }
-function clearSessionData() { localStorage.removeItem(SESSION_KEY); }
+function clearSessionData() {
+  localStorage.removeItem(SESSION_KEY);
+  if (typeof clearWithLoadingCache === 'function') clearWithLoadingCache();
+}
 const APP_MODE_KEY = 'tsg_app_mode';
 function getAppMode() { return localStorage.getItem(APP_MODE_KEY) || ''; } // '' | 'worker' | 'hr' | 'kiosk'
 function setAppMode(m) { if (m) localStorage.setItem(APP_MODE_KEY, m); else localStorage.removeItem(APP_MODE_KEY); }

@@ -188,18 +188,37 @@ const askReason = (title, body, opts) => askModal({ title, body, input: true, mu
 // ---------------- Async render helper ----------------
 // Shows a loading spinner immediately, runs `fetcher`, then either renders the result
 // via `onSuccess` or shows a retry state on failure (e.g. server unreachable).
-async function withLoading(fetcher, onSuccess, loadingLabel) {
-  // Skeleton in the shape of a typical screen (title, two lines, a block) instead of a
-  // bare spinner; the label stays for screen readers and for slow networks.
-  renderShell(`<div class="card"><div class="skeleton-card" role="status" aria-live="polite" aria-label="${esc(loadingLabel || 'Loading')}">
+//
+// `cacheKey` (optional): for a screen revisited constantly in the same session (the
+// home dashboard a Team Lead/HR lands on after almost every tap), re-fetching from
+// scratch and blanking to a skeleton every single time is what made the whole app feel
+// like a hard refresh instead of navigation (Harpreet, 2026-11-20). With a cacheKey,
+// the last successful result for that key renders INSTANTLY (no skeleton flash) while a
+// fresh fetch happens quietly behind it; the screen only updates again if the data
+// actually changed. Cleared on every login/logout (clearWithLoadingCache) so a
+// different user/session on the same device never sees a stale screen.
+const _withLoadingCache = new Map();
+function clearWithLoadingCache() { _withLoadingCache.clear(); }
+async function withLoading(fetcher, onSuccess, loadingLabel, cacheKey) {
+  const cached = cacheKey && _withLoadingCache.get(cacheKey);
+  if (cached !== undefined) {
+    onSuccess(cached);
+  } else {
+    // Skeleton in the shape of a typical screen (title, two lines, a block) instead of a
+    // bare spinner; the label stays for screen readers and for slow networks.
+    renderShell(`<div class="card"><div class="skeleton-card" role="status" aria-live="polite" aria-label="${esc(loadingLabel || 'Loading')}">
       <div class="skeleton title"></div><div class="skeleton line"></div><div class="skeleton line short"></div><div class="skeleton block"></div>
       <div class="skeleton-label">${loadingLabel ? esc(loadingLabel) : bi('लोड हो रहा है…', 'Loading…')}</div></div></div>`);
+  }
   try {
     const data = await fetcher();
+    if (cacheKey) _withLoadingCache.set(cacheKey, data);
     onSuccess(data);
   } catch (e) {
     if (e.status === 401) return sessionEnded(e.message);
-    renderShell(`<div class="card">${errorState(e.message || 'Something went wrong')}</div>`);
+    // A cached screen is already showing - a failed background refresh shouldn't wipe
+    // out perfectly good content the person is looking at, just leave it as-is.
+    if (cached === undefined) renderShell(`<div class="card">${errorState(e.message || 'Something went wrong')}</div>`);
   }
 }
 
@@ -1228,7 +1247,7 @@ function renderWorkerHome() {
     // BRD §11 screen 1: "Shows inside or outside site" - without an extra tap.
     if (!completedToday) checkMyLocation();
     if (queued.length && !offline) syncOfflinePunches();
-  }, t('checkingLocation'));
+  }, t('checkingLocation'), 'worker:home');
 }
 
 async function checkMyLocation() {

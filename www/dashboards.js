@@ -136,7 +136,7 @@ function renderCentralHrDashboard() {
           <a href="#/hr/timeguard" class="link-btn small" style="display:inline-block;margin-top:8px">${t('viewTimeGuard')} (${flags.length}) →</a>
         </div>
       `);
-    });
+    }, undefined, 'dashboard:centralHr');
 }
 
 // ---- Team Lead (BRD: registers workers in person, raises missed-punch requests,
@@ -173,7 +173,7 @@ function renderSiteHrDashboard() {
         </div>
         ${dashPeople(notIn, { title: 'Not punched in yet', emptyText: 'Everyone on site has punched in.', showAll: '#/hr/attendance' })}
       `);
-    });
+    }, undefined, 'dashboard:siteHr');
 }
 function dashTask(n, iconName, label, sub, href, tone) {
   return n ? `
@@ -215,7 +215,7 @@ function renderManagerDashboard() {
       ])}
       ${myReqs.length ? `<div class="card"><h3>My open requests</h3>${myReqs.map(r => `<div class="dash-kv"><span>${esc(r.worker_name)} - ${r.type}</span><span class="badge badge-warn">${r.status === 'accepted' ? 'with Central HR' : 'pending'}</span></div>`).join('')}</div>` : ''}
     `);
-  });
+  }, undefined, 'dashboard:manager');
 }
 
 // ---- Vendor Coordinator (BRD: sees own vendor's workers and own bill; cannot change
@@ -240,7 +240,7 @@ function renderVendorDashboard() {
       ${dashPeople(absent, { title: 'Not in today', emptyText: 'All your workers have punched in.', showAll: '#/hr/attendance' })}
       ${dashPeople(people.filter(r => r.st.status !== 'absent'), { title: 'On site', limit: 50 })}
     `);
-  });
+  }, undefined, 'dashboard:vendor');
 }
 
 // ---- Location Head (BRD: own location, read-only, gate check). Oversight, not
@@ -266,7 +266,7 @@ function renderLocationHeadDashboard() {
         ${dashRow([{ value: d.active, label: 'Strength' }, { value: d.punchedIn, label: 'In' }, { value: d.punchedOut, label: 'Out' }, { value: pendingRegs, label: 'Corrections pending', href: '#/hr/regularisations' }, { value: pendingReqs, label: 'Moves pending', href: '#/hr/requests' }])}
         ${dashActions([{ icon: 'shield', label: 'Gate check', onclick: "location.hash='#/hr/gate';render()" }, { icon: 'calendar', label: 'Register', onclick: "location.hash='#/hr/attendance';render()" }, { icon: 'doc', label: 'Excel', onclick: "location.hash='#/hr/reports';render()" }])}
       `);
-    });
+    }, undefined, 'dashboard:locationHead');
 }
 
 // ---- MIS / Finance (BRD R16: enters invoice days after Central HR locks the month;
@@ -299,7 +299,7 @@ function renderFinanceDashboard() {
       ${dashRow([{ value: rows.length, label: 'Vendors' }, { value: d.active, label: 'Active workers' }, { value: entered.length, label: 'Entered' }])}
       ${dashActions([{ icon: 'ledger', label: 'Vendor bill check', onclick: "location.hash='#/hr/billing';render()" }, { icon: 'doc', label: 'Muster roll', onclick: "location.hash='#/hr/reports';render()" }, { icon: 'sparkle', label: 'Ask AI', onclick: "location.hash='#/hr/ask';render()" }])}
     `);
-  });
+  }, undefined, `dashboard:finance:${month}`);
 }
 
 // ---- Security (BRD: gate check; sees blocked punches + audit only; no worker list).
@@ -329,7 +329,7 @@ function renderSecurityDashboard() {
         <a href="#/hr/exceptions" class="link-btn small" style="display:inline-block;margin-top:8px">All blocked attempts →</a>
       </div>
     `);
-  });
+  }, undefined, 'dashboard:security');
 }
 
 // ---- System Admin (BRD: masters, users, gate tablets; no worker data). Home is the
@@ -369,7 +369,7 @@ function renderAdminDashboard() {
       </div>
       ${dashActions([{ icon: 'user', label: 'Add user', onclick: "location.hash='#/hr/users';render()" }, { icon: 'building', label: 'Vendors & sites', onclick: "location.hash='#/hr/masters';render()" }, { icon: 'camera', label: 'Gate tablets', onclick: "location.hash='#/hr/kiosks';render()" }])}
     `);
-  });
+  }, undefined, 'dashboard:admin');
 }
 
 // '#/hr/dashboard' for the roles without a dedicated hash. Security never gets here
