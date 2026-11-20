@@ -3065,6 +3065,10 @@ async function assistRequestOtp(channel) {
   try {
     const r = await window.Api.assistOtpRequest(mobile, channel);
     window._assistMobile = mobile;
+    // Mirrors workerRequestOtp: while SKIP_WORKER_OTP=1 is set (no WhatsApp/SMS gateway
+    // yet), the server echoes the code back (devOtp) instead of delivering it - skip
+    // straight to verifying with that code so Team Leads never see an OTP step at all.
+    if (r.devOtp) return assistVerifyOtp(r.devOtp);
     document.getElementById('as_otp').innerHTML = `
       ${otpSentLine(r, mobile, "assistRequestOtp('sms')")}
       <label>OTP from the worker's phone</label>
@@ -3072,9 +3076,9 @@ async function assistRequestOtp(channel) {
       <button class="btn primary block" onclick="assistVerifyOtp()">${t('verify')}</button>`;
   } catch (e) { toast(e.message, 'error'); }
 }
-async function assistVerifyOtp() {
+async function assistVerifyOtp(otpOverride) {
   try {
-    const r = await window.Api.assistOtpVerify(window._assistMobile, fieldVal('as_code').trim());
+    const r = await window.Api.assistOtpVerify(window._assistMobile, otpOverride || fieldVal('as_code').trim());
     const hr = getSession();
     localStorage.setItem(ASSIST_BACKUP_KEY, JSON.stringify(hr));
     setSessionData({ token: r.token, role: 'worker', mobile: r.worker.mobile, workerId: r.worker.id, assisted: true, assistedBy: hr.name });
