@@ -7,7 +7,8 @@
     "build:native": "esbuild src/native.js --bundle --outfile=www/native-bundle.js --format=iife --platform=browser",
     "sync": "npm run build:native && npx cap sync android",
     "apk": "npm run sync && cd android && (cmd //c gradlew.bat assembleDebug || ./gradlew assembleDebug)",
-    "apk:release": "npm run sync && cd android && (cmd //c gradlew.bat assembleRelease || ./gradlew assembleRelease)"
+    "apk:release": "npm run sync && cd android && (cmd //c gradlew.bat assembleRelease || ./gradlew assembleRelease)",
+    "release:ota": "node scripts/release-ota.js"
   },
   "keywords": [],
   "author": "",
@@ -23,9 +24,11 @@
     "@capacitor/cli": "^6.2.2",
     "@capacitor/core": "^6.2.2",
     "@capacitor/geolocation": "^6.1.1",
+    "@capgo/capacitor-updater": "^6.53.0",
     "leaflet": "^1.9.4"
   },
   "devDependencies": {
+    "archiver": "^8.0.0",
     "esbuild": "^0.28.2"
   }
 }

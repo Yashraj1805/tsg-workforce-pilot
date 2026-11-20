@@ -1,10 +1,11 @@
-import { registerPlugin } from '@capacitor/core';
+import { registerPlugin, Capacitor } from '@capacitor/core';
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Geolocation } from '@capacitor/geolocation';
 import { CameraPreview } from '@capacitor-community/camera-preview';
 import { App } from '@capacitor/app';
 import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
+import { CapacitorUpdater } from '@capgo/capacitor-updater';
 
 // Exposes a small, promise-based bridge the plain app.js script can call.
 // Falls back gracefully if running in a plain desktop browser during development.
@@ -262,6 +263,41 @@ function onBackButton(handler) {
 }
 async function minimizeApp() {
   try { await App.minimizeApp(); } catch (err) { /* web/dev fallback: no-op */ }
+}
+
+// ---- OTA updates for the web bundle (www/*) — see backend src/routes/appOta.js. The
+// native shell (this file's compiled output, plus the Android project itself — camera,
+// GPS, offline-punch storage) only ships with a fresh APK install; everything that
+// actually changes week to week (app.js, i18n.js, index.html, and this bundle too) can
+// update itself over the network instead, so a JS-only fix reaches every phone without
+// anyone reinstalling anything (Harpreet, 2026-11-20: every small fix was forcing a
+// rebuild + manual reinstall on every phone — not workable once this is live).
+async function checkForOtaUpdate() {
+  if (!Capacitor.isNativePlatform()) return;
+  try {
+    const base = typeof getApiBase === 'function' ? getApiBase() : null;
+    if (!base) return;
+    const res = await fetch(base + '/api/app/ota/latest', { cache: 'no-store' });
+    if (!res.ok) return;
+    const latest = await res.json();
+    if (!latest || !latest.version || !latest.url) return;
+    const { bundles } = await CapacitorUpdater.list();
+    if (bundles.some((b) => b.version === latest.version)) return; // already downloaded (active, queued to apply, or just sitting there)
+    const bundle = await CapacitorUpdater.download({ url: latest.url, version: latest.version });
+    // next() (not set()) queues it for the next background/relaunch instead of tearing
+    // down the current session mid-punch/mid-registration.
+    await CapacitorUpdater.next({ id: bundle.id });
+    console.log('[OTA] downloaded', latest.version, '- will apply next restart');
+  } catch (err) {
+    console.log('[OTA] update check failed:', (err && err.message) || err);
+  }
+}
+if (Capacitor.isNativePlatform()) {
+  // Mandatory on every launch: without this the plugin assumes the bundle's JS never
+  // booted and rolls back to the previous one after its timeout.
+  CapacitorUpdater.notifyAppReady().catch(() => {});
+  checkForOtaUpdate();
+  App.addListener('appStateChange', ({ isActive }) => { if (isActive) checkForOtaUpdate(); });
 }
 
 window.TSGNative = { mockLocationCheck, deviceClock, setKeepAwake, setKioskMode, requestOverlayPermission, requestHomeLauncher, takeSelfie, scanQrCode, scanQrFromPhoto, takeDocumentPhoto, speakText, stopSpeaking, getPosition, startFacePreview, stopFacePreview, grabPreviewSample, capturePreviewPhoto, onBackButton, minimizeApp };
