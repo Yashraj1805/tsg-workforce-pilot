@@ -79,11 +79,16 @@ async function apiFetch(path, opts = {}) {
   }
   clearTimeout(timer);
   let body = null;
-  try { body = await res.json(); } catch (e) { /* no body */ }
+  let parseFailed = false;
+  try { body = await res.json(); } catch (e) { parseFailed = true; /* no body, or not JSON */ }
   if (!res.ok) {
     if (res.status === 401) clearSessionData();
     throw new ApiError((body && body.error) || `Server error (${res.status})`, res.status, body);
   }
+  // A 200 that isn't JSON means something between the phone and the server (a weak-signal
+  // carrier page, a proxy) answered instead of the real API - never a valid app response.
+  // Surfacing the raw browser parse error here confused a worker mid-registration.
+  if (parseFailed) throw new ApiError('Could not reach the server properly - check your network and try again', 0, { parseFailed: true });
   return body;
 }
 

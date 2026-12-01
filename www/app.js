@@ -4,6 +4,12 @@
 // old instant localStorage reads.
 
 const GPS_ACCURACY_LIMIT_M = 100; // fallback if a location has no accuracy_limit set
+// Map tiles: tile.openstreetmap.org started returning 403 "Blocked" for this app on
+// 2026-11-21 - their usage policy doesn't allow production apps hotlinking it directly.
+// Switched to CARTO's free basemap tier (1M requests/month on the commercial plan this
+// key was registered under) - see credentials.env for the key's registration details.
+const CARTO_TILE_URL = 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5dcb_1_fcdacd797e44fca61a113b75';
+const CARTO_ATTRIBUTION = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>';
 // getApiBase/setApiBase/getSession/setSessionData/clearSessionData/getDeviceId are already
 // global (api.js declares them as top-level functions), so they're callable here directly -
 // redeclaring them via `const {...} = window.ApiSession` threw "Identifier already declared"
@@ -374,9 +380,34 @@ function barChart(entries) {
 
 // ---------------- Layout ----------------
 
+// Everything that changes what the *chrome* (header/nav) should look like - if this
+// matches the last render, the header and bottom nav are left completely alone and
+// only the content pane is swapped. Rebuilding (and thus repainting) the whole shell
+// on every single navigation tap is what made the app feel like a hard refresh on
+// every click instead of a smooth screen change (Harpreet, 2026-11-21).
+let _lastShellSig = null;
+function shellSig(s) {
+  return JSON.stringify([s ? s.role : null, s && s.assisted ? 1 : 0, s ? s.mobile : null,
+    s ? s.assistedBy : null, currentLang, getApiBase()]);
+}
 function renderShell(innerHtml) {
   const s = getSession();
   const app = document.getElementById('app');
+  const sig = shellSig(s);
+  const content = _lastShellSig === sig ? app.querySelector(':scope > main.content') : null;
+  if (content) {
+    // Only the content pane's children are new DOM nodes, so the existing
+    // ".content > *" rise-in animation (styles.css) still plays on every navigation -
+    // no separate re-trigger needed here.
+    content.innerHTML = innerHtml;
+    labelTables(content);
+    const navEl = app.querySelector(':scope > nav.bottom-nav');
+    if (navEl && !s.assisted) {
+      const freshInner = renderNav(s.role).replace(/^<nav[^>]*>|<\/nav>$/g, '');
+      if (navEl.innerHTML !== freshInner) navEl.innerHTML = freshInner;
+    }
+    return;
+  }
   const nav = s && !s.assisted ? renderNav(s.role) : '';
   const assistBanner = s && s.assisted ? `<div class="gps-status warn" style="margin:0;border-radius:0">
       Registering worker <b>${esc(s.mobile)}</b> on ${esc(s.assistedBy || 'Team Lead')}'s phone
@@ -398,6 +429,7 @@ function renderShell(innerHtml) {
     ${nav}
   `;
   labelTables(app);
+  _lastShellSig = sig;
 }
 // Copies each multi-column table's header text onto its cells as data-label, which the
 // phone-width stylesheet turns into "LABEL  value" stacked rows (no sideways scrolling).
@@ -1279,8 +1311,8 @@ async function checkMyLocation() {
 
   if (loc && window.L) {
     mapEl.style.display = 'block'; mapEl.innerHTML = '';
-    const map = L.map(mapEl, { zoomControl: false, attributionControl: false }).setView([loc.lat, loc.lng], 17);
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+    const map = L.map(mapEl, { zoomControl: false }).setView([loc.lat, loc.lng], 17);
+    L.tileLayer(CARTO_TILE_URL, { maxZoom: 19, attribution: CARTO_ATTRIBUTION }).addTo(map);
     L.circle([loc.lat, loc.lng], { radius: loc.radius, color: '#1e40af', fillOpacity: 0.1 }).addTo(map);
     L.marker([loc.lat, loc.lng]).addTo(map).bindPopup(loc.name);
     L.circleMarker([pos.lat, pos.lng], { radius: 8, color: outside ? '#b91c1c' : '#16a34a', fillOpacity: 0.9 }).addTo(map).bindPopup('You');
@@ -2124,8 +2156,8 @@ function showPunchDay(d) {
   const pts = ps.filter(p => p.lat != null);
   if (!window.L || (!loc && !pts.length)) return;
   const center = loc ? [loc.lat, loc.lng] : [pts[0].lat, pts[0].lng];
-  const map = L.map('pmap_' + d, { zoomControl: false, attributionControl: false }).setView(center, 17);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  const map = L.map('pmap_' + d, { zoomControl: false }).setView(center, 17);
+  L.tileLayer(CARTO_TILE_URL, { maxZoom: 19, attribution: CARTO_ATTRIBUTION }).addTo(map);
   if (loc) L.circle([loc.lat, loc.lng], { radius: loc.radius, color: '#1e40af', fillOpacity: 0.1 }).addTo(map);
   pts.forEach(p => L.circleMarker([p.lat, p.lng], { radius: 7, color: p.result === 'ok' ? '#16a34a' : '#b91c1c', fillOpacity: 0.9 }).addTo(map).bindPopup(`${p.type} ${fmtTime(p.ts)}`));
   if (pts.length) map.fitBounds(L.latLngBounds([...(loc ? [[loc.lat, loc.lng]] : []), ...pts.map(p => [p.lat, p.lng])]).pad(0.4));
@@ -2189,8 +2221,15 @@ async function hrExit(id) {
 }
 
 // ---- Workers directory: every worker in the caller's scope, searchable, any status ----
+// A site like Galaxy Toyota can have hundreds of workers across departments - rendering
+// every single row into the DOM at once (as this screen used to) is exactly the kind of
+// table that "breaks" once real data arrives. Shown in batches with a "Load more" button
+// instead, which is the natural mobile pattern (vs. desktop-style page numbers).
+const WK_PAGE_SIZE = 40;
+let _wkShowCount = WK_PAGE_SIZE;
 function renderHrWorkers() {
   const s = requireHr(); if (!s) return;
+  _wkShowCount = WK_PAGE_SIZE; // opening the screen fresh always starts at the top
   withLoading(() => window.Api.listWorkers(), (all) => {
     window._allWorkers = all;
     renderShell(`
@@ -2199,12 +2238,12 @@ function renderHrWorkers() {
           <h3 style="margin:0">Workers</h3>
           ${hasPerm('workers.create_direct') ? `<button class="btn primary small" onclick="location.hash='#/hr/add-worker';render()">+ ${bi('वर्कर जोड़ें', 'Add worker')}</button>` : ''}
         </div>
-        <input id="wk_search" class="input" placeholder="Search name or mobile" oninput="filterWorkerList()" />
+        <input id="wk_search" class="input" placeholder="Search name or mobile" oninput="filterWorkerList(true)" />
         <div class="filter-row">
-          <select id="wk_status" class="input" onchange="filterWorkerList()">
+          <select id="wk_status" class="input" onchange="filterWorkerList(true)">
             ${['', 'approved', 'pending', 'sent_back', 'draft', 'exited', 'rejected'].map(st => `<option value="${st}">${st ? st.replace('_', ' ') : 'All statuses'}</option>`).join('')}
           </select>
-          <select id="wk_vendor" class="input" onchange="filterWorkerList()">
+          <select id="wk_vendor" class="input" onchange="filterWorkerList(true)">
             <option value="">All vendors</option>
             ${[...new Set((window._allWorkers || []).map(w => w.vendor_name).filter(Boolean))].sort().map(v => `<option value="${esc(v)}">${esc(v)}</option>`).join('')}
           </select>
@@ -2215,13 +2254,18 @@ function renderHrWorkers() {
     filterWorkerList();
   });
 }
-function filterWorkerList() {
+// `resetPaging`: true when a filter/search changed (always start the batch over from the
+// top of the new result set) - false/omitted for the "Load more" button, which only grows
+// _wkShowCount and re-renders the same filtered set further down.
+function filterWorkerList(resetPaging) {
+  if (resetPaging) _wkShowCount = WK_PAGE_SIZE;
   const q = fieldVal('wk_search').trim().toLowerCase();
   const st = fieldVal('wk_status'), ven = fieldVal('wk_vendor');
-  const rows = (window._allWorkers || []).filter(w => (!st || w.status === st) && (!ven || w.vendor_name === ven) && (!q || (w.name || '').toLowerCase().includes(q) || (w.mobile || '').includes(q)));
+  const allRows = (window._allWorkers || []).filter(w => (!st || w.status === st) && (!ven || w.vendor_name === ven) && (!q || (w.name || '').toLowerCase().includes(q) || (w.mobile || '').includes(q)));
+  const rows = allRows.slice(0, _wkShowCount);
   const countEl = document.getElementById('wk_count');
-  if (countEl) countEl.textContent = `${rows.length} worker${rows.length === 1 ? '' : 's'}${ven ? ` from ${ven}` : ''}`;
-  document.getElementById('wk_list').innerHTML = rows.length === 0 ? emptyState('No workers match these filters.', 'user') : rows.map(w => `
+  if (countEl) countEl.textContent = `${allRows.length} worker${allRows.length === 1 ? '' : 's'}${ven ? ` from ${ven}` : ''}${allRows.length > rows.length ? ` · showing first ${rows.length}` : ''}`;
+  document.getElementById('wk_list').innerHTML = (rows.length === 0 ? emptyState('No workers match these filters.', 'user') : rows.map(w => `
     <div class="approval-row">
       <a href="javascript:void(0)" onclick="viewWorker('${w.id}')">${thumbHtml(w.photo_data_url)}</a>
       <div class="approval-info">
@@ -2229,7 +2273,8 @@ function filterWorkerList() {
         <span class="muted small">${w.name ? esc(w.mobile) + (w.designation ? ' · ' + esc(w.designation) : '') : 'Registration not completed'}</span>
         ${w.vendor_name || w.location_name ? `<br/><span class="small"><span class="icon-inline">${icon('building')}</span>${esc(w.vendor_name || 'No vendor')}${w.location_name ? ` <span class="muted">· ${esc(w.location_name)}</span>` : ''}</span>` : ''}
       </div>
-    </div>`).join('');
+    </div>`).join('')) +
+    (allRows.length > rows.length ? `<button type="button" class="btn secondary block" style="margin-top:10px" onclick="_wkShowCount+=WK_PAGE_SIZE;filterWorkerList()">Load more (${allRows.length - rows.length} more)</button>` : '');
 }
 
 async function hrSaveManager(id) {
@@ -2551,8 +2596,8 @@ function setupLocationPicker(instanceKey, mapElId, latId, lngId, radiusId, initi
   if (window[instanceKey]) { try { window[instanceKey].map.remove(); } catch (e) {} window[instanceKey] = null; }
   const hasPoint = initialLat != null && initialLng != null && !isNaN(initialLat) && !isNaN(initialLng);
   const center = hasPoint ? [initialLat, initialLng] : [22.9734, 78.6569];
-  const map = L.map(mapEl, { attributionControl: false }).setView(center, hasPoint ? 17 : 5);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  const map = L.map(mapEl).setView(center, hasPoint ? 17 : 5);
+  L.tileLayer(CARTO_TILE_URL, { maxZoom: 19, attribution: CARTO_ATTRIBUTION }).addTo(map);
   const marker = L.marker(center, { draggable: true }).addTo(map);
   const circle = L.circle(center, { radius: initialRadius || 150, color: '#1e40af', fillOpacity: 0.12 }).addTo(map);
   function applyPoint(latlng) {
@@ -3608,9 +3653,15 @@ function render() {
     '#/hr/gate': renderHrGate,
     '#/hr/logout-confirm': renderHrLogoutConfirm,
   };
+  // Reusing the same scroll container across navigations (see renderShell) means the
+  // page no longer gets a fresh element at a 0 scroll position - without this, opening
+  // a new screen could land mid-scroll wherever the previous one had been left.
+  if (hash !== _lastRenderedHash) window.scrollTo(0, 0);
+  _lastRenderedHash = hash;
   const fn = routes[hash];
   if (fn) fn(); else renderSplash();
 }
+let _lastRenderedHash = null;
 
 window.addEventListener('hashchange', render);
 // Don't rely solely on DOMContentLoaded firing after this listener attaches - on some
