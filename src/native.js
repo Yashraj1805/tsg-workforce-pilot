@@ -13,6 +13,7 @@ import { CapacitorUpdater } from '@capgo/capacitor-updater';
 // direction: 'FRONT' for a worker's own selfie, 'REAR' when Site HR photographs the
 // worker on HR's phone (assisted registration).
 async function takeSelfie(direction) {
+  if (!Capacitor.isNativePlatform()) return captureWebPhoto(direction === 'REAR' ? 'environment' : 'user', 960);
   try {
     const photo = await Camera.getPhoto({
       quality: 70,
@@ -30,10 +31,101 @@ async function takeSelfie(direction) {
 
 // ---- Live camera preview, for hands-free punch selfies. The native preview renders
 // BEHIND the WebView (toBack: true); app.js makes the page background transparent
-// over the preview area so it shows through, with an HTML circle guide on top. ----
+// over the preview area so it shows through, with an HTML circle guide on top.
+//
+// In a plain browser (the worker PWA at manpower.thesachdevgroup.com/worker, served
+// since 2026-12-01 for iPhones with no Store/signing budget — see server.js), there is
+// no native layer "behind the WebView" to begin with: @capacitor-community/camera-
+// preview's web fallback instead inserts a real <video> element into the page, into
+// whichever container its `parent` option names. We never passed one, so on web it
+// tried to append the video into a null container and silently never showed anything,
+// even though getUserMedia permission was granted (2026-12-04, Harpreet: "camera access
+// mil raha h but show nhi ho raha h" on both desktop and Android browsers). `parent` is
+// web-only — ignored on native, where toBack already does the real work. ----
+
+const CAMERA_PREVIEW_PARENT_ID = 'camera-preview-parent';
+
+function cameraError(error) {
+  if (error.name === 'NotAllowedError') return 'Camera access is blocked. Allow Camera for this site, then try again.';
+  if (error.name === 'NotFoundError') return 'No camera was found on this device.';
+  if (error.name === 'NotReadableError') return 'The camera is busy. Close other apps using it and try again.';
+  return error.message || 'Could not open the camera.';
+}
+
+function stopWebCamera(video) {
+  video?.srcObject?.getTracks().forEach(track => track.stop());
+  if (video) video.srcObject = null;
+}
+
+async function startWebCamera(video, facingMode) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('Open this app over HTTPS in a browser that supports camera access.');
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: facingMode } } });
+  if (!video.isConnected) { stream.getTracks().forEach(track => track.stop()); return; }
+  video.srcObject = stream;
+  try { await video.play(); }
+  catch (error) { stopWebCamera(video); throw error; }
+}
+
+function captureWebFrame(video, maxSize, quality) {
+  if (!video?.videoWidth || !video.videoHeight) throw new Error('Camera is still starting. Try again in a moment.');
+  const scale = Math.min(1, maxSize / Math.max(video.videoWidth, video.videoHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  return { ok: true, dataUrl: canvas.toDataURL('image/jpeg', quality) };
+}
+
+function captureWebPhoto(facingMode, maxSize) {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'web-camera-dialog';
+    dialog.setAttribute('aria-labelledby', 'liveCameraTitle');
+    dialog.innerHTML = `
+      <h3 id="liveCameraTitle">Live camera</h3>
+      <video autoplay muted playsinline></video>
+      <p role="status">Waiting for camera permission…</p>
+      <div class="web-camera-actions">
+        <button type="button" class="btn primary" data-capture disabled>Take photo</button>
+        <button type="button" class="btn secondary" data-close>Cancel</button>
+      </div>`;
+    document.body.appendChild(dialog);
+    const video = dialog.querySelector('video');
+    const status = dialog.querySelector('[role="status"]');
+    const button = dialog.querySelector('[data-capture]');
+    let result = { ok: false, cancelled: true };
+    dialog.addEventListener('close', () => {
+      stopWebCamera(video);
+      dialog.remove();
+      resolve(result);
+    }, { once: true });
+    dialog.querySelector('[data-close]').onclick = () => dialog.close();
+    button.onclick = () => {
+      try { result = captureWebFrame(video, maxSize, 0.85); dialog.close(); }
+      catch (error) { status.textContent = cameraError(error); }
+    };
+    dialog.showModal();
+    startWebCamera(video, facingMode).then(() => {
+      if (!dialog.open) return;
+      status.textContent = 'Camera ready.';
+      button.disabled = false;
+    }).catch(error => { status.textContent = cameraError(error); });
+  });
+}
 
 async function startFacePreview() {
   try {
+    if (!Capacitor.isNativePlatform()) {
+      await stopFacePreview();
+      const parent = document.createElement('div');
+      parent.id = CAMERA_PREVIEW_PARENT_ID;
+      const video = document.createElement('video');
+      video.autoplay = video.muted = video.playsInline = true;
+      parent.appendChild(video);
+      document.body.appendChild(parent);
+      await startWebCamera(video, 'user');
+      return { ok: true };
+    }
     await CameraPreview.start({
       position: 'front',
       toBack: true,
@@ -46,12 +138,19 @@ async function startFacePreview() {
     });
     return { ok: true };
   } catch (err) {
-    return { ok: false, error: (err && err.message) || 'Could not start camera preview' };
+    if (!Capacitor.isNativePlatform()) await stopFacePreview();
+    return { ok: false, error: cameraError(err) };
   }
 }
 
 async function stopFacePreview() {
-  try { await CameraPreview.stop(); } catch (err) { /* already stopped, ignore */ }
+  if (Capacitor.isNativePlatform()) {
+    try { await CameraPreview.stop(); } catch (err) { /* already stopped, ignore */ }
+    return;
+  }
+  const parent = document.getElementById(CAMERA_PREVIEW_PARENT_ID);
+  stopWebCamera(parent?.querySelector('video'));
+  parent?.remove();
 }
 
 // This plugin's capture()/captureSample() return the raw sensor frame without the
@@ -87,6 +186,7 @@ function downscaleDataUrl(dataUrl, maxDim, quality) {
 
 async function grabPreviewSample() {
   try {
+    if (!Capacitor.isNativePlatform()) return captureWebFrame(document.querySelector('#camera-preview-parent video'), 360, 0.6);
     const result = await CameraPreview.captureSample({ quality: 50 });
     const dataUrl = await downscaleDataUrl('data:image/jpeg;base64,' + result.value, 360, 0.6);
     return { ok: true, dataUrl };
@@ -104,6 +204,7 @@ async function grabPreviewSample() {
 // is comfortably above what shrinkDataUrl(…, 960, 0.8) in app.js downscales to anyway.
 async function capturePreviewPhoto() {
   try {
+    if (!Capacitor.isNativePlatform()) return captureWebFrame(document.querySelector('#camera-preview-parent video'), 960, 0.8);
     const result = await CameraPreview.capture({ width: 1280, height: 960, quality: 80 });
     return { ok: true, dataUrl: 'data:image/jpeg;base64,' + result.value };
   } catch (err) {
@@ -139,6 +240,10 @@ async function scanQrCode() {
 // printed card, but ML Kit usually reads a full-resolution still photo of it. Returns
 // { ok, text } when ML Kit read it, or { ok: false, dataUrl } so the server can try.
 async function scanQrFromPhoto() {
+  if (!Capacitor.isNativePlatform()) {
+    const photo = await captureWebPhoto('environment', 2400);
+    return photo.ok ? { ok: false, dataUrl: photo.dataUrl } : photo;
+  }
   let photo;
   try {
     photo = await Camera.getPhoto({
@@ -165,6 +270,7 @@ async function scanQrFromPhoto() {
 
 // Rear camera, live capture only (no gallery), sized for OCR rather than a selfie.
 async function takeDocumentPhoto() {
+  if (!Capacitor.isNativePlatform()) return captureWebPhoto('environment', 1600);
   try {
     const photo = await Camera.getPhoto({
       quality: 80,
@@ -278,32 +384,54 @@ async function minimizeApp() {
 // update itself over the network instead, so a JS-only fix reaches every phone without
 // anyone reinstalling anything (Harpreet, 2026-11-20: every small fix was forcing a
 // rebuild + manual reinstall on every phone — not workable once this is live).
-async function checkForOtaUpdate() {
-  if (!Capacitor.isNativePlatform()) return;
+let pendingOtaCheck;
+async function prepareOtaUpdate() {
+  const base = typeof getApiBase === 'function' ? getApiBase() : null;
+  if (!base) throw new Error('Set the app server address first.');
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  let latest;
   try {
-    const base = typeof getApiBase === 'function' ? getApiBase() : null;
-    if (!base) return;
-    const res = await fetch(base + '/api/app/ota/latest', { cache: 'no-store' });
-    if (!res.ok) return;
-    const latest = await res.json();
-    if (!latest || !latest.version || !latest.url) return;
-    const { bundles } = await CapacitorUpdater.list();
-    if (bundles.some((b) => b.version === latest.version)) return; // already downloaded (active, queued to apply, or just sitting there)
-    const bundle = await CapacitorUpdater.download({ url: latest.url, version: latest.version });
-    // next() (not set()) queues it for the next background/relaunch instead of tearing
-    // down the current session mid-punch/mid-registration.
-    await CapacitorUpdater.next({ id: bundle.id });
-    console.log('[OTA] downloaded', latest.version, '- will apply next restart');
-  } catch (err) {
-    console.log('[OTA] update check failed:', (err && err.message) || err);
+    const res = await fetch(base + '/api/app/ota/latest', { cache: 'no-store', signal: controller.signal });
+    if (!res.ok) throw new Error(`App update check failed (${res.status}).`);
+    latest = await res.json();
+  } finally {
+    clearTimeout(timeout);
   }
+  const current = await CapacitorUpdater.current();
+  if (!latest?.version || !latest.url || current.bundle.version === latest.version) return null;
+  const queued = await CapacitorUpdater.getNextBundle();
+  if (queued?.version === latest.version && queued.status !== 'error') return queued;
+  const { bundles } = await CapacitorUpdater.list();
+  const downloaded = bundles.find(bundle => bundle.version === latest.version && ['success', 'pending'].includes(bundle.status));
+  const bundle = downloaded || await CapacitorUpdater.download({ url: latest.url, version: latest.version });
+  return CapacitorUpdater.next({ id: bundle.id });
+}
+function checkForOtaUpdate() {
+  if (!pendingOtaCheck) pendingOtaCheck = prepareOtaUpdate().finally(() => { pendingOtaCheck = null; });
+  return pendingOtaCheck;
+}
+async function checkOtaInBackground() {
+  try { await checkForOtaUpdate(); }
+  catch (err) { console.log('[OTA] update check failed:', err?.message || err); }
+}
+async function getOtaStatus() {
+  const { native, bundle } = await CapacitorUpdater.current();
+  return { native, active: bundle.version || 'built-in' };
+}
+async function applyOtaUpdate() {
+  const bundle = await checkForOtaUpdate();
+  if (!bundle) return false;
+  await CapacitorUpdater.set({ id: bundle.id });
+  return true;
 }
 if (Capacitor.isNativePlatform()) {
   // Mandatory on every launch: without this the plugin assumes the bundle's JS never
   // booted and rolls back to the previous one after its timeout.
   CapacitorUpdater.notifyAppReady().catch(() => {});
-  checkForOtaUpdate();
-  App.addListener('appStateChange', ({ isActive }) => { if (isActive) checkForOtaUpdate(); });
+  checkOtaInBackground();
+  App.addListener('appStateChange', ({ isActive }) => { if (isActive) checkOtaInBackground(); });
 }
 
-window.TSGNative = { mockLocationCheck, deviceClock, setKeepAwake, setKioskMode, requestOverlayPermission, requestHomeLauncher, takeSelfie, scanQrCode, scanQrFromPhoto, takeDocumentPhoto, speakText, stopSpeaking, getPosition, startFacePreview, stopFacePreview, grabPreviewSample, capturePreviewPhoto, onBackButton, minimizeApp };
+window.TSGNative = { mockLocationCheck, deviceClock, setKeepAwake, setKioskMode, requestOverlayPermission, requestHomeLauncher, takeSelfie, scanQrCode, scanQrFromPhoto, takeDocumentPhoto, speakText, stopSpeaking, getPosition, startFacePreview, stopFacePreview, grabPreviewSample, capturePreviewPhoto, onBackButton, minimizeApp,
+  ...(Capacitor.isNativePlatform() ? { getOtaStatus, applyOtaUpdate } : {}) };
